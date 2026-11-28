@@ -1,0 +1,5 @@
+vendor/
+rhyme
+*.o
+*.png
+.DS_Store
