@@ -51,14 +51,14 @@ rendered by `./rhyme --icon`), which is converted to `AppIcon.icns`.
 
 ## Controls
 
-The game starts in **simple** mode. Press **S** to switch between the two.
+The game starts in **simple** mode. Press **M** to switch between the two.
 
 **Simple (default, keyboard only)** — the camera stays behind you and turns with you.
 
 | Input | Action |
 |-------|--------|
-| Up / Down | walk forward / back |
-| Left / Right | turn (the view turns with you) |
+| Up / Down (or W / S) | walk forward / back |
+| Left / Right (or A / D) | turn (the view turns with you) |
 | Walk up to an item | pick it up, or swap it for the one you carry |
 | Walk up to a character | they show what they want, and take it if you carry it |
 | Shift | run |
@@ -70,7 +70,7 @@ Things happen once per approach: to swap back or ask again, step away and walk u
 
 | Input | Action |
 |-------|--------|
-| Arrow keys | move (relative to the camera) |
+| Arrow keys or W A S D | move (relative to the camera) |
 | Mouse | look around, wheel zooms |
 | Shift | run |
 | Left click (or E / Space) | pick up / swap item, talk to or give to a character |
@@ -80,7 +80,7 @@ Things happen once per approach: to swap back or ask again, step away and walk u
 
 | Input | Action |
 |-------|--------|
-| S | switch between simple and advanced controls |
+| M | switch between simple and advanced controls |
 | Tab | map with names and your position |
 | F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
 | I | item checklist |

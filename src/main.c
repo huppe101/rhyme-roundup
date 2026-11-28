@@ -37,10 +37,10 @@ static RenderTexture2D icons[NUM_QUESTS];
 static float camYaw = 0.0f, camElev = 0.36f, camDist = 9.0f;
 static bool showMap = false, showList = false, confirmRestart = false;
 
-/* Two control schemes, toggled with S. Simple: arrow keys only, the camera sits at a camera stays behind
+/* Two control schemes, toggled with M. Simple: arrow keys or WASD only, the camera stays behind
    the player and walking up to something uses it. Advanced: mouse look, and you click to act. */
-#define SIMPLE_ELEV 0.70f
-#define SIMPLE_DIST 13.0f
+#define SIMPLE_ELEV 0.40f
+#define SIMPLE_DIST 9.5f
 static bool simpleMode = true;
 static Target autoLast = { TARGET_NONE, -1 };   /* what simple mode last acted on, so it acts once per approach */
 
@@ -205,8 +205,8 @@ static void DrawHud(Camera3D cam) {
         DrawText(msg, sw / 2 - tw / 2, sh - 61, 22, RAYWHITE);
     }
     DrawText(simpleMode
-                 ? "SIMPLE:  Up / Down walk   Left / Right turn   Walk up to things to use them   Shift run   Q drop   Tab map   I items   F fullscreen   R restart   S advanced"
-                 : "ADVANCED:  Arrows move   Mouse look   Shift run   Left click act   Right click drop   Tab map   I items   F fullscreen   R restart   S simple",
+                 ? "SIMPLE:  Arrows / WASD walk and turn   Walk up to things to use them   Shift run   Q drop   Tab map   I items   F fullscreen   R restart   M advanced"
+                 : "ADVANCED:  Arrows / WASD move   Mouse look   Shift run   Left click act   Right click drop   Tab map   I items   F fullscreen   R restart   M simple",
              16, sh - 24, 14, (Color){ 255, 255, 255, 190 });
 
     if (showList) DrawChecklist();
@@ -259,7 +259,7 @@ static void HandleInput(float dt) {
         else if (IsKeyPressed(KEY_N) || IsKeyPressed(KEY_R) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) confirmRestart = false;
         return;
     }
-    if (IsKeyPressed(KEY_S)) {
+    if (IsKeyPressed(KEY_M)) {
         simpleMode = !simpleMode;
         /* keep the view where it was: the simple camera sits behind the player's back */
         if (simpleMode) G.player.facing = PI - camYaw;
@@ -277,8 +277,8 @@ static void HandleInput(float dt) {
         if (camDist > 18) camDist = 18;
     }
 
-    float mf = (float)(IsKeyDown(KEY_UP) - IsKeyDown(KEY_DOWN));
-    float mr = (float)(IsKeyDown(KEY_RIGHT) - IsKeyDown(KEY_LEFT));
+    float mf = (float)((IsKeyDown(KEY_UP) || IsKeyDown(KEY_W)) - (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S)));
+    float mr = (float)((IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D)) - (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A)));
     float run = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 15.0f : 9.0f;
     if (simpleMode) {
         /* left / right turn the player (and the view with them), up / down walk forward / back */

@@ -8,11 +8,11 @@ The map, layout, models and name are original; nothing is taken from any existin
 
 ## Rules
 
-- Two control modes, toggled with S. Simple is the default.
-  - Simple: arrow keys only. Left / right turn the player, up / down walk forward /
+- Two control modes, toggled with M. Simple is the default.
+  - Simple: arrow keys or WASD only. Left / right turn the player, up / down walk forward /
     back, and the camera stays behind the player's back. Coming within reach of
     an item or character triggers the action once; step away and return to repeat.
-  - Advanced: arrow keys move relative to the camera, mouse looks, scroll zooms,
+  - Advanced: arrow keys or WASD move relative to the camera, mouse looks, scroll zooms,
     left click is the action button.
 - Hold Shift to run.
 - The action:
