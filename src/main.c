@@ -119,7 +119,7 @@ static void DrawMap(void) {
         DrawCircleV(p, 6, n->done ? (Color){ 50, 160, 70, 255 } : (Color){ 220, 80, 60, 255 });
         DrawCircleLinesV(p, 6, DARKGRAY);
         int tw = MeasureText(n->name, 10);
-        DrawText(n->name, (int)(p.x - tw / 2), (int)p.y + 8, 10, (Color){ 40, 40, 50, 255 });
+        DrawText(n->name, (int)(p.x - tw / 2), (int)p.y + ((i & 1) ? -18 : 8), 10, (Color){ 40, 40, 50, 255 });
     }
     Vector2 pp = { MX(G.player.x), MY(G.player.z) };
     Vector2 f = { sinf(camYaw), -cosf(camYaw) };
@@ -343,6 +343,7 @@ int main(int argc, char **argv) {
         showList = strcmp(mode, "list") == 0;
         if (strcmp(mode, "talk") == 0) GameAction();
         if (strcmp(mode, "carry") == 0) { G.items[14].state = ITEM_HELD; G.player.held = 14; GameAction(); }
+        GameUpdate(0.5f);
         for (int i = 0; i < 4; i++) RenderFrame();
         Image img = LoadImageFromScreen();
         ExportImage(img, argv[2]);
