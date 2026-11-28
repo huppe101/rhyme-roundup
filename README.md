@@ -1,7 +1,33 @@
 # Rhyme Roundup
 
-A small original 3D fetch-quest game in C with raylib. Eighteen nursery-rhyme
-characters have each lost something; find the things and bring them back, one at a time.
+![Rhyme Roundup: the village square with the castle behind it](assets/screenshot.png)
+
+Rhyme Roundup is a small, original 3D fetch-quest game for all ages. Eighteen
+nursery-rhyme characters have each lost one thing, and the things are scattered
+all over the land. Walk around, find them, and bring each one back to its owner.
+
+- You can only carry one thing at a time; picking up another swaps them.
+- Nobody speaks. Walk up to a character and click, and a picture bubble shows
+  what they are missing.
+- Bring the right thing and you score a point. Return all 18 to finish.
+- Every game shuffles the hiding places, so no two rounds are the same.
+
+![Old King Cole showing a picture of the bowl he lost](assets/screenshot-bubble.png)
+
+## Built with
+
+| What | Used for |
+|------|----------|
+| C (C99) | all game code, about 1,200 lines in `src/` |
+| [raylib 5.5](https://www.raylib.com) | window, input, 2D/3D drawing; linked statically |
+| OpenGL 3.3 / GLSL 330 | one small shader for flat shading and distance fog |
+| make + clang | build (`make`, `make test`, `make app`) |
+| sips, iconutil, codesign | macOS app bundle and icon (`make app`) |
+
+There are no model, texture or sound files. Every building, character and item
+is assembled in code from raylib's basic shapes, and the item pictures in the
+bubbles are rendered from those same models when the game starts. The world,
+characters and name are original to this project.
 
 ## Build and run
 
