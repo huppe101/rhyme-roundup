@@ -35,7 +35,7 @@ static Shader shader;
 static int locViewPos, locFog;
 static RenderTexture2D icons[NUM_QUESTS];
 static float camYaw = 0.0f, camElev = 0.36f, camDist = 9.0f;
-static bool showMap = false, showList = false, showMini = true;
+static bool showMap = false, showList = false;
 
 static void SetShaderView(Vector3 pos, float fog) {
     SetShaderValue(shader, locViewPos, &pos, SHADER_UNIFORM_VEC3);
@@ -196,12 +196,11 @@ static void DrawHud(Camera3D cam) {
         DrawRectangleRounded((Rectangle){ sw / 2.0f - tw / 2.0f - 16, sh - 70.0f, tw + 32.0f, 40 }, 0.5f, 8, (Color){ 0, 0, 0, 130 });
         DrawText(msg, sw / 2 - tw / 2, sh - 61, 22, RAYWHITE);
     }
-    DrawText("WASD move   Mouse look   Shift run   Left click act   Right click / Q drop   Tab big map   M minimap   F fullscreen   I items   R restart",
+    DrawText("WASD move   Mouse look   Shift run   Left click act   Right click / Q drop   Tab map   F fullscreen   I items   R restart",
              16, sh - 24, 14, (Color){ 255, 255, 255, 190 });
 
     if (showList) DrawChecklist();
     if (showMap) DrawMap();
-    else if (showMini) DrawMapAt(sw - 206.0f, 20, 186, false);
 
     if (G.won) {
         DrawRectangle(0, 0, sw, sh, (Color){ 20, 30, 60, 150 });
@@ -252,7 +251,6 @@ static void HandleInput(float dt) {
     if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsKeyPressed(KEY_Q)) GameDrop();
     if (IsKeyPressed(KEY_TAB)) showMap = !showMap;
     if (IsKeyPressed(KEY_I)) showList = !showList;
-    if (IsKeyPressed(KEY_M)) showMini = !showMini;
     if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
     if (IsKeyPressed(KEY_R)) { GameInit((unsigned)time(NULL) ^ (unsigned)(GetTime() * 1000)); camYaw = 0; }
 }

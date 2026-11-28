@@ -18,8 +18,7 @@ characters have each lost something; find the things and bring them back, one at
 | Shift | run |
 | Left click (or E / Space) | pick up / swap item, talk to or give to a character |
 | Right click or Q | drop the carried item |
-| Tab | big map with names |
-| M | show / hide the corner minimap |
+| Tab | map with names and your position |
 | F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
 | I | item checklist |
 | R | restart with a new shuffle |
