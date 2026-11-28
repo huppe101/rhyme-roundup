@@ -35,7 +35,7 @@ static Shader shader;
 static int locViewPos, locFog;
 static RenderTexture2D icons[NUM_QUESTS];
 static float camYaw = 0.0f, camElev = 0.36f, camDist = 9.0f;
-static bool showMap = false, showList = false;
+static bool showMap = false, showList = false, showMini = true;
 
 static void SetShaderView(Vector3 pos, float fog) {
     SetShaderValue(shader, locViewPos, &pos, SHADER_UNIFORM_VEC3);
@@ -100,35 +100,51 @@ static void DrawBubble(const Npc *n, int index, Camera3D cam) {
         DrawText("?", (int)(x + W - 30), (int)(y + 8), 34, border);
 }
 
-static void DrawMap(void) {
-    int sw = GetScreenWidth(), sh = GetScreenHeight();
-    float size = sh * 0.8f, ox = (sw - size) / 2, oy = (sh - size) / 2, k = size / (2 * WORLD_HALF + 8);
+/* Draws the world map in a square at (ox, oy). The big Tab map adds trees and names. */
+static void DrawMapAt(float ox, float oy, float size, bool full) {
+    float k = size / (2 * WORLD_HALF + 8);
+    float dot = full ? 6.0f : 3.5f;
 #define MX(wx) (ox + size / 2 + (wx) * k)
 #define MY(wz) (oy + size / 2 + (wz) * k)
-    DrawRectangleRounded((Rectangle){ ox - 10, oy - 10, size + 20, size + 20 }, 0.03f, 6, (Color){ 244, 232, 200, 240 });
+    DrawRectangleRounded((Rectangle){ ox - 6, oy - 6, size + 12, size + 12 }, 0.05f, 6, (Color){ 244, 232, 200, full ? 240 : 215 });
     DrawRectangle((int)ox, (int)oy, (int)size, (int)size, (Color){ 150, 200, 130, 255 });
     DrawCircleV((Vector2){ MX(HILL_X), MY(HILL_Z) }, HILL_R * k, (Color){ 130, 185, 110, 255 });
     DrawCircleV((Vector2){ MX(54), MY(-50) }, 7 * k, (Color){ 90, 155, 220, 255 });
     for (int i = 0; i < NUM_PATHS; i++)
         DrawLineEx((Vector2){ MX(PATHS[i][0]), MY(PATHS[i][1]) }, (Vector2){ MX(PATHS[i][2]), MY(PATHS[i][3]) }, 2.4f * k + 1,
                    (Color){ 222, 200, 150, 255 });
-    for (int i = 0; i < G.ntrees; i++) DrawCircleV((Vector2){ MX(G.trees[i].x), MY(G.trees[i].z) }, 3, (Color){ 70, 140, 75, 255 });
+    if (full)
+        for (int i = 0; i < G.ntrees; i++)
+            DrawCircleV((Vector2){ MX(G.trees[i].x), MY(G.trees[i].z) }, 3, (Color){ 70, 140, 75, 255 });
     for (int i = 0; i < NUM_QUESTS; i++) {
         const Npc *n = &G.npcs[i];
         Vector2 p = { MX(n->x), MY(n->z) };
-        DrawCircleV(p, 6, n->done ? (Color){ 50, 160, 70, 255 } : (Color){ 220, 80, 60, 255 });
-        DrawCircleLinesV(p, 6, DARKGRAY);
-        int tw = MeasureText(n->name, 10);
-        DrawText(n->name, (int)(p.x - tw / 2), (int)p.y + ((i & 1) ? -18 : 8), 10, (Color){ 40, 40, 50, 255 });
+        DrawCircleV(p, dot, n->done ? (Color){ 50, 160, 70, 255 } : (Color){ 220, 80, 60, 255 });
+        DrawCircleLinesV(p, dot, DARKGRAY);
+        if (full) {
+            int tw = MeasureText(n->name, 10);
+            DrawText(n->name, (int)(p.x - tw / 2), (int)p.y + ((i & 1) ? -18 : 8), 10, (Color){ 40, 40, 50, 255 });
+        }
     }
+    /* player arrow points where the camera looks */
     Vector2 pp = { MX(G.player.x), MY(G.player.z) };
     Vector2 f = { sinf(camYaw), -cosf(camYaw) };
-    DrawTriangle((Vector2){ pp.x + f.x * 12, pp.y + f.y * 12 },
-                 (Vector2){ pp.x - f.x * 6 - f.y * 7, pp.y - f.y * 6 + f.x * 7 },
-                 (Vector2){ pp.x - f.x * 6 + f.y * 7, pp.y - f.y * 6 - f.x * 7 }, (Color){ 30, 60, 200, 255 });
-    DrawText("MAP  -  red: still waiting   green: happy   blue: you", (int)ox, (int)(oy + size + 14), 16, RAYWHITE);
+    float a = full ? 1.0f : 0.75f;
+    DrawCircleV(pp, 9 * a, (Color){ 255, 255, 255, 200 });
+    DrawCircleLinesV(pp, 9 * a, (Color){ 30, 60, 200, 255 });
+    /* vertex order matters: raylib culls clockwise 2D triangles */
+    DrawTriangle((Vector2){ pp.x + f.x * 15 * a, pp.y + f.y * 15 * a },
+                 (Vector2){ pp.x - f.x * 6 * a + f.y * 5 * a, pp.y - f.y * 6 * a - f.x * 5 * a },
+                 (Vector2){ pp.x - f.x * 6 * a - f.y * 5 * a, pp.y - f.y * 6 * a + f.x * 5 * a }, (Color){ 30, 60, 200, 255 });
 #undef MX
 #undef MY
+}
+
+static void DrawMap(void) {
+    int sw = GetScreenWidth(), sh = GetScreenHeight();
+    float size = sh * 0.8f, ox = (sw - size) / 2, oy = (sh - size) / 2;
+    DrawMapAt(ox, oy, size, true);
+    DrawText("MAP  -  red: still waiting   green: happy   blue: you", (int)ox, (int)(oy + size + 14), 16, RAYWHITE);
 }
 
 static void DrawChecklist(void) {
@@ -180,11 +196,12 @@ static void DrawHud(Camera3D cam) {
         DrawRectangleRounded((Rectangle){ sw / 2.0f - tw / 2.0f - 16, sh - 70.0f, tw + 32.0f, 40 }, 0.5f, 8, (Color){ 0, 0, 0, 130 });
         DrawText(msg, sw / 2 - tw / 2, sh - 61, 22, RAYWHITE);
     }
-    DrawText("WASD move   Mouse look   Shift run   Left click act   Right click / Q drop   Tab map   I items   R restart",
+    DrawText("WASD move   Mouse look   Shift run   Left click act   Right click / Q drop   Tab big map   M minimap   F fullscreen   I items   R restart",
              16, sh - 24, 14, (Color){ 255, 255, 255, 190 });
 
     if (showList) DrawChecklist();
     if (showMap) DrawMap();
+    else if (showMini) DrawMapAt(sw - 206.0f, 20, 186, false);
 
     if (G.won) {
         DrawRectangle(0, 0, sw, sh, (Color){ 20, 30, 60, 150 });
@@ -235,6 +252,8 @@ static void HandleInput(float dt) {
     if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsKeyPressed(KEY_Q)) GameDrop();
     if (IsKeyPressed(KEY_TAB)) showMap = !showMap;
     if (IsKeyPressed(KEY_I)) showList = !showList;
+    if (IsKeyPressed(KEY_M)) showMini = !showMini;
+    if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
     if (IsKeyPressed(KEY_R)) { GameInit((unsigned)time(NULL) ^ (unsigned)(GetTime() * 1000)); camYaw = 0; }
 }
 
@@ -321,6 +340,7 @@ int main(int argc, char **argv) {
 
     /* --shot out.png x z yawDeg [elevation] [dist] [map|list|win]: render one frame to a file */
     bool shot = argc > 5 && strcmp(argv[1], "--shot") == 0;
+    bool startFull = argc > 1 && strcmp(argv[1], "--fullscreen") == 0;
 
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(1280, 720, "Rhyme Roundup");
@@ -352,6 +372,7 @@ int main(int argc, char **argv) {
         return 0;
     }
 
+    if (startFull) ToggleBorderlessWindowed();
     DisableCursor();
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
