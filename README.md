@@ -7,7 +7,7 @@ nursery-rhyme characters have each lost one thing, and the things are scattered
 all over the land. Walk around, find them, and bring each one back to its owner.
 
 - You can only carry one thing at a time; picking up another swaps them.
-- Nobody speaks. Walk up to a character and click, and a picture bubble shows
+- Nobody speaks. Walk up to a character and a picture bubble shows
   what they are missing.
 - Bring the right thing and you score a point. Return all 18 to finish.
 - Every game shuffles the hiding places, so no two rounds are the same.
@@ -51,13 +51,36 @@ rendered by `./rhyme --icon`), which is converted to `AppIcon.icns`.
 
 ## Controls
 
+The game starts in **simple** mode. Press **S** to switch between the two.
+
+**Simple (default, keyboard only)** — the camera stays behind you and turns with you.
+
 | Input | Action |
 |-------|--------|
-| W A S D | move (relative to the camera) |
+| Up / Down | walk forward / back |
+| Left / Right | turn (the view turns with you) |
+| Walk up to an item | pick it up, or swap it for the one you carry |
+| Walk up to a character | they show what they want, and take it if you carry it |
+| Shift | run |
+| Q | drop the carried item |
+
+Things happen once per approach: to swap back or ask again, step away and walk up again.
+
+**Advanced** — mouse look, and you click to act.
+
+| Input | Action |
+|-------|--------|
+| Arrow keys | move (relative to the camera) |
 | Mouse | look around, wheel zooms |
 | Shift | run |
 | Left click (or E / Space) | pick up / swap item, talk to or give to a character |
 | Right click or Q | drop the carried item |
+
+**Both modes**
+
+| Input | Action |
+|-------|--------|
+| S | switch between simple and advanced controls |
 | Tab | map with names and your position |
 | F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
 | I | item checklist |

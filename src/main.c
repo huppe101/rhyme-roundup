@@ -37,6 +37,13 @@ static RenderTexture2D icons[NUM_QUESTS];
 static float camYaw = 0.0f, camElev = 0.36f, camDist = 9.0f;
 static bool showMap = false, showList = false, confirmRestart = false;
 
+/* Two control schemes, toggled with S. Simple: arrow keys only, the camera sits at a camera stays behind
+   the player and walking up to something uses it. Advanced: mouse look, and you click to act. */
+#define SIMPLE_ELEV 0.70f
+#define SIMPLE_DIST 13.0f
+static bool simpleMode = true;
+static Target autoLast = { TARGET_NONE, -1 };   /* what simple mode last acted on, so it acts once per approach */
+
 static void SetShaderView(Vector3 pos, float fog) {
     SetShaderValue(shader, locViewPos, &pos, SHADER_UNIFORM_VEC3);
     SetShaderValue(shader, locFog, &fog, SHADER_UNIFORM_FLOAT);
@@ -128,7 +135,8 @@ static void DrawMapAt(float ox, float oy, float size, bool full) {
     }
     /* player arrow points where the camera looks */
     Vector2 pp = { MX(G.player.x), MY(G.player.z) };
-    Vector2 f = { sinf(camYaw), -cosf(camYaw) };
+    float yaw = simpleMode ? PI - G.player.facing : camYaw;
+    Vector2 f = { sinf(yaw), -cosf(yaw) };
     float a = full ? 1.0f : 0.75f;
     DrawCircleV(pp, 9 * a, (Color){ 255, 255, 255, 200 });
     DrawCircleLinesV(pp, 9 * a, (Color){ 30, 60, 200, 255 });
@@ -191,12 +199,14 @@ static void DrawHud(Camera3D cam) {
         msg = TextFormat("Click: offer the %s to %s", ITEM_NAMES[G.player.held], G.npcs[t.index].name);
     else if (t.type == TARGET_NPC)
         msg = TextFormat("Click: talk to %s", G.npcs[t.index].name);
-    if (msg && !G.won) {
+    if (msg && !G.won && !simpleMode) {       /* simple mode acts by itself, nothing to prompt */
         int tw = MeasureText(msg, 22);
         DrawRectangleRounded((Rectangle){ sw / 2.0f - tw / 2.0f - 16, sh - 70.0f, tw + 32.0f, 40 }, 0.5f, 8, (Color){ 0, 0, 0, 130 });
         DrawText(msg, sw / 2 - tw / 2, sh - 61, 22, RAYWHITE);
     }
-    DrawText("WASD move   Mouse look   Shift run   Left click act   Right click / Q drop   Tab map   F fullscreen   I items   R restart",
+    DrawText(simpleMode
+                 ? "SIMPLE:  Up / Down walk   Left / Right turn   Walk up to things to use them   Shift run   Q drop   Tab map   I items   F fullscreen   R restart   S advanced"
+                 : "ADVANCED:  Arrows move   Mouse look   Shift run   Left click act   Right click drop   Tab map   I items   F fullscreen   R restart   S simple",
              16, sh - 24, 14, (Color){ 255, 255, 255, 190 });
 
     if (showList) DrawChecklist();
@@ -225,9 +235,11 @@ static void DrawHud(Camera3D cam) {
 
 static Camera3D MakeCamera(void) {
     Vector3 target = { G.player.x, GroundHeight(G.player.x, G.player.z) + 1.7f, G.player.z };
-    Vector3 f = { sinf(camYaw), 0, -cosf(camYaw) };
-    Vector3 pos = { target.x - f.x * camDist * cosf(camElev), target.y + camDist * sinf(camElev),
-                    target.z - f.z * camDist * cosf(camElev) };
+    float yaw = simpleMode ? PI - G.player.facing : camYaw, elev = simpleMode ? SIMPLE_ELEV : camElev;
+    float dist = simpleMode ? SIMPLE_DIST : camDist;
+    Vector3 f = { sinf(yaw), 0, -cosf(yaw) };
+    Vector3 pos = { target.x - f.x * dist * cosf(elev), target.y + dist * sinf(elev),
+                    target.z - f.z * dist * cosf(elev) };
     float floorY = GroundHeight(pos.x, pos.z) + 0.6f;
     if (pos.y < floorY) pos.y = floorY;
     return (Camera3D){ pos, target, { 0, 1, 0 }, 55.0f, CAMERA_PERSPECTIVE };
@@ -237,6 +249,7 @@ static void Restart(void) {
     GameInit((unsigned)time(NULL) ^ (unsigned)(GetTime() * 1000));
     camYaw = 0;
     confirmRestart = false;
+    autoLast = (Target){ TARGET_NONE, -1 };
 }
 
 static void HandleInput(float dt) {
@@ -246,33 +259,65 @@ static void HandleInput(float dt) {
         else if (IsKeyPressed(KEY_N) || IsKeyPressed(KEY_R) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) confirmRestart = false;
         return;
     }
-    Vector2 md = GetMouseDelta();
-    camYaw += md.x * 0.0032f;
-    camElev += md.y * 0.0032f;
-    if (camElev < 0.05f) camElev = 0.05f;
-    if (camElev > 1.35f) camElev = 1.35f;
-    camDist -= GetMouseWheelMove() * 0.8f;
-    if (camDist < 4) camDist = 4;
-    if (camDist > 18) camDist = 18;
-
-    float fx = sinf(camYaw), fz = -cosf(camYaw);          /* camera forward on the ground */
-    float mf = (float)(IsKeyDown(KEY_W) - IsKeyDown(KEY_S));
-    float mr = (float)(IsKeyDown(KEY_D) - IsKeyDown(KEY_A));
-    float dx = fx * mf - fz * mr, dz = fz * mf + fx * mr;
-    float len = sqrtf(dx * dx + dz * dz);
-    G.player.moving = len > 0.01f && !G.won;
-    if (G.player.moving) {
-        float speed = IsKeyDown(KEY_LEFT_SHIFT) ? 15.0f : 9.0f;
-        dx /= len; dz /= len;
-        GameMovePlayer(dx * speed * dt, dz * speed * dt);
-        float want = atan2f(dx, dz), diff = want - G.player.facing;
-        while (diff > PI) diff -= 2 * PI;
-        while (diff < -PI) diff += 2 * PI;
-        G.player.facing += diff * fminf(1.0f, dt * 12.0f);
-        G.player.walkPhase += dt * speed * 1.3f;
+    if (IsKeyPressed(KEY_S)) {
+        simpleMode = !simpleMode;
+        /* keep the view where it was: the simple camera sits behind the player's back */
+        if (simpleMode) G.player.facing = PI - camYaw;
+        else camYaw = PI - G.player.facing;
+        autoLast = GameFindTarget();       /* don't act on whatever happens to be in reach at the switch */
     }
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsKeyPressed(KEY_E) || IsKeyPressed(KEY_SPACE)) GameAction();
-    if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsKeyPressed(KEY_Q)) GameDrop();
+    if (!simpleMode) {
+        Vector2 md = GetMouseDelta();
+        camYaw += md.x * 0.0032f;
+        camElev += md.y * 0.0032f;
+        if (camElev < 0.05f) camElev = 0.05f;
+        if (camElev > 1.35f) camElev = 1.35f;
+        camDist -= GetMouseWheelMove() * 0.8f;
+        if (camDist < 4) camDist = 4;
+        if (camDist > 18) camDist = 18;
+    }
+
+    float mf = (float)(IsKeyDown(KEY_UP) - IsKeyDown(KEY_DOWN));
+    float mr = (float)(IsKeyDown(KEY_RIGHT) - IsKeyDown(KEY_LEFT));
+    float run = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 15.0f : 9.0f;
+    if (simpleMode) {
+        /* left / right turn the player (and the view with them), up / down walk forward / back */
+        if (!G.won) G.player.facing -= mr * 2.4f * dt;
+        G.player.moving = mf != 0 && !G.won;
+        if (G.player.moving) {
+            float speed = mf > 0 ? run : run * 0.6f;      /* backing up is slower */
+            GameMovePlayer(sinf(G.player.facing) * mf * speed * dt, cosf(G.player.facing) * mf * speed * dt);
+            G.player.walkPhase += dt * speed * 1.3f;
+        }
+    } else {
+        float fx = sinf(camYaw), fz = -cosf(camYaw);      /* camera forward on the ground */
+        float dx = fx * mf - fz * mr, dz = fz * mf + fx * mr;
+        float len = sqrtf(dx * dx + dz * dz);
+        G.player.moving = len > 0.01f && !G.won;
+        if (G.player.moving) {
+            dx /= len; dz /= len;
+            GameMovePlayer(dx * run * dt, dz * run * dt);
+            float want = atan2f(dx, dz), diff = want - G.player.facing;
+            while (diff > PI) diff -= 2 * PI;
+            while (diff < -PI) diff += 2 * PI;
+            G.player.facing += diff * fminf(1.0f, dt * 12.0f);
+            G.player.walkPhase += dt * run * 1.3f;
+        }
+    }
+    if (simpleMode) {
+        /* Act once when something comes into reach. Remembering the target as it is *after* the action
+           stops a swapped-out item (left on the same spot) from being swapped straight back. */
+        if (IsKeyPressed(KEY_Q)) { GameDrop(); autoLast = GameFindTarget(); }
+        Target t = GameFindTarget();
+        if (t.type != TARGET_NONE && (t.type != autoLast.type || t.index != autoLast.index)) {
+            GameAction();
+            t = GameFindTarget();
+        }
+        autoLast = t;
+    } else {
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsKeyPressed(KEY_E) || IsKeyPressed(KEY_SPACE)) GameAction();
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) || IsKeyPressed(KEY_Q)) GameDrop();
+    }
     if (IsKeyPressed(KEY_TAB)) showMap = !showMap;
     if (IsKeyPressed(KEY_I)) showList = !showList;
     if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
@@ -420,6 +465,7 @@ int main(int argc, char **argv) {
     GameInit(shot ? 7u : (unsigned)time(NULL));
 
     if (shot) {
+        simpleMode = argc > 8 && strcmp(argv[8], "simple") == 0;
         G.player.x = (float)atof(argv[3]);
         G.player.z = (float)atof(argv[4]);
         camYaw = (float)atof(argv[5]) * DEG2RAD;
