@@ -35,7 +35,7 @@ rendered by `./rhyme --icon`), which is converted to `AppIcon.icns`.
 | Tab | map with names and your position |
 | F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
 | I | item checklist |
-| R | restart with a new shuffle |
+| R | restart with a new shuffle (asks first: Y / Enter to confirm, N to cancel) |
 
 Talk to a character empty-handed and a picture bubble shows what they want.
 Bring the right thing to score. 18 of 18 ends the game.

@@ -35,7 +35,7 @@ static Shader shader;
 static int locViewPos, locFog;
 static RenderTexture2D icons[NUM_QUESTS];
 static float camYaw = 0.0f, camElev = 0.36f, camDist = 9.0f;
-static bool showMap = false, showList = false;
+static bool showMap = false, showList = false, confirmRestart = false;
 
 static void SetShaderView(Vector3 pos, float fog) {
     SetShaderValue(shader, locViewPos, &pos, SHADER_UNIFORM_VEC3);
@@ -202,6 +202,18 @@ static void DrawHud(Camera3D cam) {
     if (showList) DrawChecklist();
     if (showMap) DrawMap();
 
+    if (confirmRestart) {
+        DrawRectangle(0, 0, sw, sh, (Color){ 20, 30, 60, 150 });
+        Rectangle box = { sw / 2.0f - 290, sh / 2.0f - 90, 580, 180 };
+        DrawRectangleRounded(box, 0.15f, 10, (Color){ 255, 255, 255, 240 });
+        DrawRectangleRoundedLinesEx(box, 0.15f, 10, 4, (Color){ 70, 70, 90, 255 });
+        const char *q = "Start a new game?";
+        const char *d = TextFormat("You will lose your %d of %d returned.", G.score, NUM_QUESTS);
+        const char *k = "Y / Enter: restart        N: keep playing";
+        DrawText(q, sw / 2 - MeasureText(q, 34) / 2, (int)box.y + 26, 34, (Color){ 40, 40, 60, 255 });
+        DrawText(d, sw / 2 - MeasureText(d, 20) / 2, (int)box.y + 78, 20, DARKGRAY);
+        DrawText(k, sw / 2 - MeasureText(k, 20) / 2, (int)box.y + 126, 20, (Color){ 30, 60, 200, 255 });
+    }
     if (G.won) {
         DrawRectangle(0, 0, sw, sh, (Color){ 20, 30, 60, 150 });
         const char *a = "Everything is back where it belongs!";
@@ -221,7 +233,19 @@ static Camera3D MakeCamera(void) {
     return (Camera3D){ pos, target, { 0, 1, 0 }, 55.0f, CAMERA_PERSPECTIVE };
 }
 
+static void Restart(void) {
+    GameInit((unsigned)time(NULL) ^ (unsigned)(GetTime() * 1000));
+    camYaw = 0;
+    confirmRestart = false;
+}
+
 static void HandleInput(float dt) {
+    if (confirmRestart) {                  /* the game is paused while the question is up */
+        G.player.moving = false;
+        if (IsKeyPressed(KEY_Y) || IsKeyPressed(KEY_ENTER)) Restart();
+        else if (IsKeyPressed(KEY_N) || IsKeyPressed(KEY_R) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) confirmRestart = false;
+        return;
+    }
     Vector2 md = GetMouseDelta();
     camYaw += md.x * 0.0032f;
     camElev += md.y * 0.0032f;
@@ -252,7 +276,10 @@ static void HandleInput(float dt) {
     if (IsKeyPressed(KEY_TAB)) showMap = !showMap;
     if (IsKeyPressed(KEY_I)) showList = !showList;
     if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
-    if (IsKeyPressed(KEY_R)) { GameInit((unsigned)time(NULL) ^ (unsigned)(GetTime() * 1000)); camYaw = 0; }
+    if (IsKeyPressed(KEY_R)) {
+        if (G.won) Restart();          /* nothing to lose once the game is finished */
+        else confirmRestart = true;
+    }
 }
 
 static void RenderFrame(void) {
@@ -402,6 +429,7 @@ int main(int argc, char **argv) {
         const char *mode = argc > 8 ? argv[8] : "";
         showMap = strcmp(mode, "map") == 0;
         showList = strcmp(mode, "list") == 0;
+        confirmRestart = strcmp(mode, "confirm") == 0;
         if (strcmp(mode, "talk") == 0) GameAction();
         if (strcmp(mode, "carry") == 0) { G.items[14].state = ITEM_HELD; G.player.held = 14; GameAction(); }
         GameUpdate(0.5f);
@@ -419,7 +447,7 @@ int main(int argc, char **argv) {
         float dt = GetFrameTime();
         if (dt > 0.05f) dt = 0.05f;
         HandleInput(dt);
-        GameUpdate(dt);
+        if (!confirmRestart) GameUpdate(dt);
         RenderFrame();
     }
     for (int i = 0; i < NUM_QUESTS; i++) UnloadRenderTexture(icons[i]);
