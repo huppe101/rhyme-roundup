@@ -9,6 +9,20 @@ characters have each lost something; find the things and bring them back, one at
     ./rhyme
     make test   # headless rules test over 300 shuffles
 
+## macOS app
+
+    make app    # builds "dist/Rhyme Roundup.app"
+
+raylib is linked statically into the binary, so the app has no third-party
+dynamic libraries; only Apple's own system frameworks are loaded at run time
+(macOS does not allow those to be linked statically). The script checks this
+with `otool -L` and fails if anything else shows up. The bundle is ad-hoc signed
+and built for the architecture of the Mac that builds it.
+
+All models, item pictures and the shader are generated in code and compiled
+into the binary, so the only asset file is the app icon (`assets/icon.png`,
+rendered by `./rhyme --icon`), which is converted to `AppIcon.icns`.
+
 ## Controls
 
 | Input | Action |

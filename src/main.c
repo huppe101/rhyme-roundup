@@ -273,6 +273,47 @@ static void RenderFrame(void) {
     EndDrawing();
 }
 
+/* ---------- app icon: ./rhyme --icon out.png renders a 1024x1024 PNG ---------- */
+
+static void PlaceItem(int id, float x, float z, float scale, float rot) {
+    rlPushMatrix();
+    rlTranslatef(x, 0, z);
+    rlRotatef(rot, 0, 1, 0);
+    rlScalef(scale, scale, scale);
+    DrawItemModel(id);
+    rlPopMatrix();
+}
+
+static void ExportAppIcon(const char *path) {
+    const int N = 1024;
+    RenderTexture2D rt = LoadRenderTexture(N, N);
+    Camera3D cam = { { 0.0f, 2.3f, 6.2f }, { 0, 0.75f, 0 }, { 0, 1, 0 }, 30.0f, CAMERA_PERSPECTIVE };
+    Rectangle tile = { 100, 100, 824, 824 };               /* macOS icon grid: 824px tile on a 1024 canvas */
+    BeginTextureMode(rt);
+    ClearBackground(BLANK);
+    DrawRectangleRounded(tile, 0.45f, 32, (Color){ 108, 172, 86, 255 });
+    BeginScissorMode(0, 0, N, 600);
+    DrawRectangleRounded(tile, 0.45f, 32, (Color){ 150, 200, 242, 255 });
+    EndScissorMode();
+    DrawCircle(760, 270, 70, (Color){ 255, 236, 150, 255 });
+    BeginMode3D(cam);
+    BeginShaderMode(shader);
+    SetShaderView(cam.position, 0.0f);
+    rlDisableBackfaceCulling();
+    PlaceItem(ITEM_LANTERN, -0.95f, -0.3f, 1.0f, 20);
+    PlaceItem(ITEM_FIDDLE, 0.95f, -0.4f, 0.95f, -15);
+    PlaceItem(ITEM_PUMPKIN, 0.0f, 0.4f, 1.3f, 0);
+    EndShaderMode();
+    EndMode3D();
+    rlEnableBackfaceCulling();
+    EndTextureMode();
+    Image img = LoadImageFromTexture(rt.texture);
+    ImageFlipVertical(&img);
+    ExportImage(img, path);
+    UnloadImage(img);
+    UnloadRenderTexture(rt);
+}
+
 /* ---------- headless rules test: ./rhyme --selftest ---------- */
 
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: " __VA_ARGS__); printf("\n"); return 1; } } while (0)
@@ -339,14 +380,16 @@ int main(int argc, char **argv) {
     /* --shot out.png x z yawDeg [elevation] [dist] [map|list|win]: render one frame to a file */
     bool shot = argc > 5 && strcmp(argv[1], "--shot") == 0;
     bool startFull = argc > 1 && strcmp(argv[1], "--fullscreen") == 0;
+    bool iconMode = argc > 2 && strcmp(argv[1], "--icon") == 0;
 
-    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
+    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | (iconMode ? FLAG_WINDOW_HIDDEN : 0));
     InitWindow(1280, 720, "Rhyme Roundup");
     SetTargetFPS(60);
     shader = LoadShaderFromMemory(VS, FS);
     locViewPos = GetShaderLocation(shader, "viewPos");
     locFog = GetShaderLocation(shader, "fogDensity");
     BuildIcons();
+    if (iconMode) { ExportAppIcon(argv[2]); CloseWindow(); return 0; }
     GameInit(shot ? 7u : (unsigned)time(NULL));
 
     if (shot) {

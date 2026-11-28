@@ -3,3 +3,5 @@ rhyme
 *.o
 *.png
 .DS_Store
+!assets/*.png
+dist/

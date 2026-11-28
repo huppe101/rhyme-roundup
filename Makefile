@@ -24,7 +24,16 @@ run: rhyme
 test: rhyme
 	./rhyme --selftest
 
-clean:
-	rm -f rhyme
+# 1024px master icon, rendered by the game from its own models (committed; delete to regenerate)
+assets/icon.png: | rhyme
+	mkdir -p assets
+	./rhyme --icon $@
 
-.PHONY: run test clean
+# macOS app bundle in dist/. raylib is linked statically; only system frameworks stay dynamic.
+app: rhyme assets/icon.png
+	./packaging/make_app.sh
+
+clean:
+	rm -rf rhyme dist
+
+.PHONY: run test app clean
