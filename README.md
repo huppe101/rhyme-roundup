@@ -18,7 +18,7 @@ all over the land. Walk around, find them, and bring each one back to its owner.
 
 | What | Used for |
 |------|----------|
-| C (C99) | all game code, about 1,200 lines in `src/` |
+| C (C99) | all game code, about 1,500 lines in `src/` |
 | [raylib 5.5](https://www.raylib.com) | window, input, 2D/3D drawing; linked statically |
 | OpenGL 3.3 / GLSL 330 | one small shader for flat shading and distance fog |
 | make + clang | build (`make`, `make test`, `make app`) |
