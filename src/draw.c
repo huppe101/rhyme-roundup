@@ -291,9 +291,70 @@ static void GroundShadow(float x, float z, float r) {
     Cyl(x, GroundHeight(x, z) + 0.08f, z, r, r, 0.02f, (Color){ 20, 40, 20, 70 });
 }
 
+/* the goose: white, long-necked, orange beak and feet, waddling as it goes */
+/* fly 0: on the ground, waddling by step. fly 1: wings out and beating by flap, neck stretched, feet tucked. */
+static void GooseBody(float step, float fly, float flap) {
+    const Color white = RGB(246, 246, 240), grey = RGB(226, 226, 220), orange = RGB(240, 150, 40);
+    Ell(0, 1.15f, 0, 0.7f, 0.62f, 1.05f, white);
+    Ell(0, 1.35f, -0.95f, 0.3f, 0.22f, 0.45f, white);                           /* tail */
+    for (int s = -1; s <= 1; s += 2) {                                          /* wings */
+        if (fly < 0.05f) { Ell(s * 0.62f, 1.2f, -0.05f, 0.14f, 0.4f, 0.75f, grey); continue; }
+        rlPushMatrix();
+        rlTranslatef(s * 0.55f, 1.35f, 0);
+        rlRotatef(s * flap * 34.0f * fly, 0, 0, 1);
+        Ell(s * 1.25f * fly, 0, -0.05f, 0.14f + 1.2f * fly, 0.09f, 0.72f, grey);
+        Ell(s * 2.3f * fly, 0, -0.2f, 0.5f * fly, 0.06f, 0.5f, white);
+        rlPopMatrix();
+    }
+    float ny = 2.45f - 0.75f * fly, nz = 1.0f + 0.75f * fly;                    /* the neck reaches forward in flight */
+    Rod(0, 1.35f, 0.7f, 0, ny, nz, 0.24f, 0.17f, white);
+    Ball(0, ny + 0.1f, nz + 0.05f, 0.27f, white);
+    Rod(0, ny + 0.05f, nz + 0.2f, 0, ny - 0.03f, nz + 0.75f, 0.14f, 0.06f, orange);          /* beak */
+    Ball(-0.2f, ny + 0.19f, nz + 0.18f, 0.05f, DARKC);
+    Ball(0.2f, ny + 0.19f, nz + 0.18f, 0.05f, DARKC);
+    for (int s = -1; s <= 1; s += 2) {
+        if (fly > 0.5f) { Rod(s * 0.3f, 0.75f, -0.1f, s * 0.3f, 0.6f, -0.8f, 0.07f, 0.06f, orange); continue; }
+        float f = s * step * 0.3f;
+        Rod(s * 0.3f, 0.7f, 0.05f, s * 0.3f, 0.08f, 0.05f + f, 0.07f, 0.06f, orange);
+        Box(s * 0.3f, 0.05f, 0.25f + f, 0.34f, 0.08f, 0.5f, orange);
+    }
+}
+
+static void DrawGoose(const Goose *g) {
+    float step = g->wait > 0 ? 0.0f : sinf(g->phase);
+    GroundShadow(g->x, g->z, GOOSE_SIZE);
+    rlPushMatrix();
+    rlTranslatef(g->x, GroundHeight(g->x, g->z), g->z);
+    rlRotatef(g->facing * RAD2DEG, 0, 1, 0);
+    rlRotatef(step * 7.0f, 0, 0, 1);
+    rlScalef(GOOSE_SIZE, GOOSE_SIZE, GOOSE_SIZE);
+    GooseBody(step, 0, 0);
+    rlPopMatrix();
+}
+
+/* the opening flight: the same goose, with the player on its back */
+static void DrawIntro(float t) {
+    Vector3 p;
+    float h, u = G.intro, air = fminf(1.0f, fmaxf(0.0f, (0.965f - u) / 0.03f));
+    const float big = GOOSE_SIZE;
+    GameIntroPose(u, &p, &h);
+    GroundShadow(p.x, p.z, GOOSE_SIZE);
+    rlPushMatrix();
+    rlTranslatef(p.x, p.y, p.z);
+    rlRotatef(h * RAD2DEG, 0, 1, 0);
+    rlRotatef(sinf(t * 0.9f) * 5.0f * air, 0, 0, 1);
+    rlScalef(big, big, big);
+    GooseBody(sinf(t * 9), air, sinf(t * 7.5f));
+    rlTranslatef(0, 1.05f, -0.1f);                                              /* the rider, legs tucked into the feathers */
+    rlScalef(ACTOR_SCALE / big, ACTOR_SCALE / big, ACTOR_SCALE / big);
+    DrawPerson(RGB(250, 250, 250), RGB(200, 45, 45), HAT_CAP, false, 0.95f, 0, true);
+    Box(0, 0.86f, -0.2f, 0.4f, 0.45f, 0.16f, RGB(60, 120, 90));
+    rlPopMatrix();
+}
+
 void DrawActors(float t) {
-    /* characters */
-    for (int i = 0; i < NUM_QUESTS; i++) {
+    /* everyone lives outdoors; in a room there is only the player and whatever lies there */
+    for (int i = 0; i < NUM_QUESTS && G.inside < 0; i++) {
         const Npc *n = &G.npcs[i];
         float y = GroundHeight(n->x, n->z) + n->yOff;
         if (n->yOff == 0) GroundShadow(n->x, n->z, (n->kind == KIND_PAIR ? 1.9f : 1.1f) * n->scale);
@@ -329,7 +390,7 @@ void DrawActors(float t) {
 
     /* lost items on the ground: slow spin and bob over a marker ring */
     for (int i = 0; i < NUM_QUESTS; i++) {
-        if (G.items[i].state != ITEM_GROUND) continue;
+        if (G.items[i].state != ITEM_GROUND || G.items[i].where != G.inside) continue;
         float gy = GroundHeight(G.items[i].x, G.items[i].z);
         Cyl(G.items[i].x, gy + 0.1f, G.items[i].z, 1.5f, 1.5f, 0.08f, RGB(255, 235, 130));
         rlPushMatrix();
@@ -339,6 +400,9 @@ void DrawActors(float t) {
         DrawItemModel(i);
         rlPopMatrix();
     }
+
+    if (G.intro < 1) { DrawIntro(t); return; }
+    if (G.inside < 0) DrawGoose(&G.goose);
 
     /* the player: an original kid in a red cap */
     const Player *p = &G.player;

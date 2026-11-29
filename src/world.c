@@ -72,7 +72,8 @@ double WorldH(double x, double z) {
     return h;
 }
 
-float GroundHeight(float x, float z) { return (float)WorldH(x, z); }
+/* what actors stand on: a room's floor indoors, the valley outdoors */
+float GroundHeight(float x, float z) { return G.inside >= 0 ? 0.0f : (float)WorldH(x, z); }
 
 static double SegDist(double px, double pz, P2 a, P2 b) {
     double dx = b.x - a.x, dz = b.z - a.z, l = dx * dx + dz * dz;

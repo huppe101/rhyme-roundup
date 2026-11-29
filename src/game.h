@@ -5,7 +5,9 @@
 #include <stdbool.h>
 
 #define NUM_QUESTS    18
-#define NUM_SPOTS     27
+#define NUM_BUILDINGS 10                            /* buildings you can walk into */
+#define NUM_OUT_SPOTS 27                            /* hiding places outdoors */
+#define NUM_SPOTS     (NUM_OUT_SPOTS + NUM_BUILDINGS)   /* plus one inside every building */
 
 /* The valley is a 7 x 5 grid of 60-unit "screens" (A-G west to east, 1-5 north to south),
    centred on the origin. People are about 3.4 units tall. */
@@ -45,7 +47,8 @@ typedef struct {
     float bubbleTimer;
 } Npc;
 
-typedef struct { float x, z; ItemState state; } Item;
+typedef struct { float x, z; ItemState state; int where; } Item;   /* where: -1 outdoors, else the building it lies in */
+typedef struct { float x, z, facing, tx, tz, wait, phase, cool; } Goose;
 typedef struct { TargetType type; int index; } Target;
 
 typedef struct {
@@ -63,11 +66,16 @@ typedef struct {
     int score;
     bool won;
     float time;
+    int inside;                         /* building the player is in, or -1 outdoors; indoors x, z are room coordinates */
+    float doorOpen[NUM_BUILDINGS];      /* 0 shut .. 1 wide open */
+    Goose goose;                        /* wanders the southern meadow */
+    float intro;                        /* the opening flight: 0 at take-off .. 1 once it is over */
+    bool honk;                          /* set when the player bumps into the goose; whoever plays the sound clears it */
 } Game;
 
 extern Game G;
 extern const char *ITEM_NAMES[NUM_QUESTS];
-extern const float SPOTS[NUM_SPOTS][2];
+extern const float SPOTS[NUM_OUT_SPOTS][2];
 
 /* ---------- world.c: the lie of the land (pure maths, no drawing) ---------- */
 
@@ -119,6 +127,23 @@ extern int     NUM_SOLIDS;
 extern TreeDot TREES[MAX_TREES];                               /* trees inside the map, for the Tab map */
 extern int     NUM_TREES;
 
+/* A building with a door and a room. The room has its own coordinates: floor at y = 0, centred on
+   the origin, door in the middle of the south wall. */
+enum { B_CASTLE, B_YELLOW, B_SHED, B_PUMPKIN, B_SCHOOL, B_CROOKED, B_SHOE, B_TEAL, B_TIMBER, B_THATCH };
+typedef struct {
+    float doorX, doorY, doorZ;          /* outdoors: middle of the doorway at its foot */
+    float face;                         /* the way the door looks out (radians, 0 = +z) */
+    float doorW, doorH;
+    Color doorCol;
+    int leaves;                         /* 1, or 2 for a double door */
+    float rw, rd;                       /* room size; a round room has rw as its diameter */
+    bool round;
+    float spotX, spotZ;                 /* the place for an object */
+    Solid solids[32];                   /* furniture */
+    int nsolids;
+} Building;
+extern Building BUILDINGS[NUM_BUILDINGS];
+
 void   WorldInit(void);                                        /* idempotent */
 P2     WorldCell(int col, int row, double dx, double dz);      /* centre of a screen plus an offset; row is 1-5 */
 double WorldBaseH(double x, double z);
@@ -136,6 +161,12 @@ float  GroundHeight(float x, float z);
 
 /* ---------- game.c: rules ---------- */
 void   GameInit(unsigned seed);
+#define INTRO_SECONDS 17.0f
+#define GOOSE_SIZE    1.5f          /* the goose is big enough to ride: the one you fly in on is the one that stays */
+void   GameIntroPose(float u, Vector3 *pos, float *heading);  /* where the goose is at point u (0..1) of the opening flight */
+void   GameEndIntro(void);
+void   GameItemPlace(int i, float *x, float *z);              /* where an item is on the map (the door, if it is indoors) */
+float  GameRoomSouth(const Building *b);                      /* z of a room's south wall, where its door is */
 void   GameMovePlayer(float dx, float dz);
 Target GameFindTarget(void);
 void   GameAction(void);
@@ -151,7 +182,7 @@ void DrawActors(float t);
 typedef struct { float *v, *n; unsigned char *c; int count, cap; } MeshBuf;
 #define NUM_CLOUDS 22
 typedef struct {
-    MeshBuf terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS];
+    MeshBuf terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS];
     float cloudX[NUM_CLOUDS], cloudY[NUM_CLOUDS], cloudZ[NUM_CLOUDS], cloudV[NUM_CLOUDS];
     Vector3 smoke[3];
 } SceneData;
@@ -166,6 +197,7 @@ void  RenderLit(Vector3 viewPos, bool world);                  /* set up the lit
 void  RenderBeginLit(void);                                    /* immediate-mode drawing goes through the lit shader */
 void  RenderEndLit(void);
 void  RenderSky(Camera3D cam, float dt);                      /* dt < 0 jumps straight to day or night */
+void  RenderRoom(int building);                               /* the inside of a building, and nothing else */
 void  RenderWorld(float t);                                   /* baked meshes and clouds */
 void  RenderProps(float t);                                   /* moving parts; call between RenderBeginLit / RenderEndLit */
 void  RenderTranslucent(float t);                             /* smoke and the river, after everything solid */

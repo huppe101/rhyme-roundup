@@ -21,6 +21,7 @@ typedef unsigned int Hex;                 /* 0xRRGGBB */
 #define ROOFBLUE   0x3048c8u
 
 SceneData SCENE;
+Building BUILDINGS[NUM_BUILDINGS];
 static FILE *dumpI = NULL, *dumpM = NULL;
 
 /* ---------- random numbers: the sequence decides where every plant goes ---------- */
@@ -76,6 +77,9 @@ static Hex Jit(Hex hex, double a) {
              bi = (unsigned)floor(Clamp01(L2S(b)) * 255 + 0.5);
     return ri << 16 | gi << 8 | bi;
 }
+
+/* a slightly darker shade, without drawing a random number */
+static Hex Shade0(Hex c) { return (((c >> 16) & 255) * 15 / 16) << 16 | (((c >> 8) & 255) * 15 / 16) << 8 | ((c & 255) * 15 / 16); }
 
 /* ---------- mesh builder: shapes are written through a matrix stack into the current buffer ---------- */
 
@@ -145,6 +149,20 @@ static void V(double x, double y, double z, double nx, double ny, double nz) {
     n[0] = (float)(ax / l); n[1] = (float)(ay / l); n[2] = (float)(az / l);
     memcpy(B->c + B->count * 4, cur, 4);
     B->count++;
+    if (B->count % 3 == 0) {              /* wind every triangle counter-clockwise as seen from the side its normals point to */
+        float *a = B->v + (B->count - 3) * 3, *b = a + 3, *c = a + 6, *na = B->n + (B->count - 3) * 3;
+        float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+        float g[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
+        float s[3] = { na[0] + na[3] + na[6], na[1] + na[4] + na[7], na[2] + na[5] + na[8] };
+        if (g[0] * s[0] + g[1] * s[1] + g[2] * s[2] < 0) {
+            for (int k = 0; k < 3; k++) {
+                float t = b[k]; b[k] = c[k]; c[k] = t;
+                t = na[3 + k]; na[3 + k] = na[6 + k]; na[6 + k] = t;
+            }
+            unsigned char *cb = B->c + (B->count - 2) * 4, tmp[4];
+            memcpy(tmp, cb, 4); memcpy(cb, cb + 4, 4); memcpy(cb + 4, tmp, 4);
+        }
+    }
     if (dumpM) {
         if (px < bb[0]) bb[0] = px;
         if (py < bb[1]) bb[1] = py;
@@ -581,12 +599,26 @@ static void Arbor(double x, double z, double ry) {
 
 /* ---- buildings ---- */
 
+/* A way in: leaves a dark doorway in the wall and notes where it is. The door itself is drawn each
+   frame so that it can swing open. (lx, cy, lz) is the middle of the door in the current frame. */
+static void Door(int b, double lx, double cy, double lz, double w, double h, Hex col, double face, double roll, int leaves) {
+    BoxR(w, h, .1, 0x1a1410, lx, cy, lz - .1, 0, 0, roll);
+    const double (*m)[4] = XS[xt];
+    double y0 = cy - h / 2;
+    Building *d = &BUILDINGS[b];
+    d->doorX = (float)(m[0][0] * lx + m[0][1] * y0 + m[0][2] * lz + m[0][3]);
+    d->doorY = (float)(m[1][0] * lx + m[1][1] * y0 + m[1][2] * lz + m[1][3]);
+    d->doorZ = (float)(m[2][0] * lx + m[2][1] * y0 + m[2][2] * lz + m[2][3]);
+    d->face = (float)face; d->doorW = (float)w; d->doorH = (float)h; d->leaves = leaves;
+    d->doorCol = (Color){ (col >> 16) & 255, (col >> 8) & 255, col & 255, 255 };
+}
+
 /* a gabled house standing on the current site, door on its +z side */
-static void House(double w, double d, double h, Hex wall, Hex roofC, double rh, bool ridgeX, Hex door, bool chim, double over, bool bigDoor) {
+static void House(int b, double face, double w, double d, double h, Hex wall, Hex roofC, double rh, bool ridgeX, Hex door, bool chim, double over, bool bigDoor) {
     static const Hex BLOOM[4] = { 0xff4a6a, 0xffd040, 0xff80c0, 0xff5a3a };
     Box(w, h, d, wall, 0, h / 2, 0);
     if (ridgeX) Roof(d, w, rh, roofC, h, over, true, 0, 0, 0); else Roof(w, d, rh, roofC, h, over, false, 0, 0, 0);
-    if (bigDoor) Box(1.8 * 1.3, 3 * 1.25, .3, door, 0, 1.9, d / 2 + .1); else Box(1.8, 3, .3, door, 0, 1.5, d / 2 + .1);
+    if (bigDoor) Door(b, 0, 1.9, d / 2 + .3, 1.8 * 1.3, 3 * 1.25, door, face, 0, 1); else Door(b, 0, 1.5, d / 2 + .3, 1.8, 3, door, face, 0, 1);
     for (int sx = -1; sx <= 1; sx += 2) {
         Box(1.7, 1.5, .3, WIN, sx * w * .3, h * .58, d / 2 + .1);
         Box(.3, 1.5, 1.7, WIN, sx * (w / 2 + .1), h * .58, 0);
@@ -621,7 +653,7 @@ static void Tower(double x, double z, double r, double h, Hex roofC) {
 }
 static void BuildCastle(void) {
     Site(CASTLE_X, CASTLE_Z, 0);
-    Box(36, 12, 3, STONE, 0, 6, 8); Box(6.2, 8.4, .5, 0x2a1a10, 0, 4.2, 9.6); Box(5, 7.4, .4, 0x8a5420, 0, 3.7, 9.8);
+    Box(36, 12, 3, STONE, 0, 6, 8); Box(6.2, 8.4, .5, 0x2a1a10, 0, 4.2, 9.6); Door(B_CASTLE, 0, 3.7, 10.0, 5, 7.4, 0x8a5420, 0, 0, 2);
     Box(2.6, 3, .4, 0xc02020, 0, 10, 9.8); Box(1.2, 1.2, .45, 0xfcfc54, 0, 10, 9.9);
     for (double x = -17; x <= 17.1; x += 2.4) Box(1.2, 1.4, 3.2, STONE, x, 12.7, 8);
     Tower(-6.6, 9, 3.6, 16, 0); Tower(6.6, 9, 3.6, 16, 0); Tower(-20, 6, 5, 22, ROOFBLUE); Tower(20, 6, 5, 22, ROOFBLUE);
@@ -667,7 +699,8 @@ static void BuildPumpkinHouse(void) {
     }
     Sph(6.2, 0xe8681c, 0, 6, 0);
     CylR(.8, 1.2, 3.4, 0x3a7a20, 0, 12.3, 0, 7, 0, 0, .2);
-    Box(2.6, 3.8, 1.4, 0x6a3a14, 0, 1.9, 8.9);
+    Box(3.2, 4.1, 1.2, 0x6a3a14, 0, 2.05, 8.8);                 /* porch block; the door hangs in front of it */
+    Door(B_PUMPKIN, 0, 1.9, 9.55, 2.6, 3.8, 0x8a4a1c, 0, 0, 1);
     for (int s = -1; s <= 1; s += 2) BoxR(1.6, 1.6, .5, WIN, s * 4.6, 6.4, 8.1, 0, s * .5, 0);
     for (int i = 0; i < 6; i++) {
         double a = i * 1.05 + .3;
@@ -690,7 +723,7 @@ static void BuildSchool(void) {
     Roof(12, 16, 5, 0x6e1a14, 7, .8, false, 0, 0, 0);
     for (int sx = -1; sx <= 1; sx += 2)
         for (int sz = -1; sz <= 1; sz += 2) Box(.5, 7.1, .5, 0xf4f4f4, sx * 6, 3.55, sz * 8);
-    Box(3.2, 4.2, .3, 0xf4f4f4, 0, 2.1, 8.1); Box(2.6, 3.6, .35, 0x8a1a14, 0, 1.9, 8.15);
+    Box(3.2, 4.2, .3, 0xf4f4f4, 0, 2.1, 8.1); Door(B_SCHOOL, 0, 1.9, 8.42, 2.6, 3.6, 0x8a1a14, 0, 0, 1);
     for (int s = -1; s <= 1; s += 2) {
         Box(1.8, 1.8, .3, WIN, s * 3.8, 4.4, 8.1);
         for (int z = -4; z <= 4; z += 4) Box(.3, 1.8, 1.8, WIN, s * 6.1, 4, z);
@@ -713,7 +746,7 @@ static void BuildCrookedHouse(void) {
     for (double y = 1; y < 7; y += 1.2) Box(10.1, .12, 8.1, 0x6a3e22, 0, y, 0);
     Roof(8, 10, 4.5, 0xc83a2a, 7, 1, true, 0, 0, -.08);
     BoxR(1.3, 4, 1.3, 0x7a4a3a, 2.5, 10.5, -1, 0, 0, .3);
-    BoxR(1.8, 3.2, .3, 0x4a2a12, -1.5, 1.6, 4.1, 0, 0, -.12);
+    Door(B_CROOKED, -1.5, 1.6, 4.2, 1.8, 3.2, 0x4a2a12, PID / 2, -.12, 1);
     BoxR(1.7, 1.5, .3, WIN, 2.6, 4.6, 4.1, 0, 0, .2);
     Pop();
     Pop();
@@ -920,7 +953,7 @@ static void BuildShoeHouse(void) {
         ShoeWindow(-6, 4.6, side, 1.8, 1.5); ShoeWindow(-1.2, 5.6, side, 1.5, 1.5);
     }
     double z = ShoeWid(5.4) + .08;                              /* arched door with two steps, on the south side */
-    Box(2.4, 3.4, .3, 0x5a2a10, 5.4, 3.2, z);
+    Door(B_SHOE, 5.4, 3.2, z + .2, 2.4, 3.4, 0x5a2a10, 0, 0, 1);
     HalfDisc(1.2, 0x5a2a10, 5.4, 4.88, z + .16);
     Torus(1.25, .12, 8, 24, PID, cream, 5.4, 4.88, z + .18, 0, 0, 0);
     Sph(.13, eye, 6.2, 3.1, z + .2);
@@ -929,7 +962,6 @@ static void BuildShoeHouse(void) {
         for (int s = -1; s <= 1; s += 2) Sph(.09, 0x6a3a18, x, 2.45, s * (ShoeWid(x) + .03));
     Pop();
     SolidBox(SHOE_X - 1.4, SHOE_Z, 10.6, 3.2, 0, 2.4);
-    SolidBox(SHOE_X + 5.4, SHOE_Z + z + .9, 1.8, 1.1, 0, .1);
 
     /* swing frame in the yard; the two seats are drawn each frame */
     Site(SHOE_X - 27, SHOE_Z + 9, .15);
@@ -963,7 +995,7 @@ static void BuildHomes(void) {
     SideGateHome(-57, -14, 76, 50, ST_HEDGE); SideGateHome(57, -14, 76, 50, ST_GREY);
     /* NW: back garden with a shed (C1) and front yard (C2) */
     Site(-73, -100, PID / 2);
-    House(6, 5, 3.4, 0xf4f4f4, ROOFBLUE, 2.4, true, 0x7a3b1a, false, .9, false);
+    House(B_SHED, PID / 2, 6, 5, 3.4, 0xf4f4f4, ROOFBLUE, 2.4, true, 0x7a3b1a, false, .9, false);
     Pop();
     SolidBox(-73, -100, 3, 2.5, PID / 2, .3);
     VegRows(-50, -104, 4, false); Birdbath(-49, -50); Round(-74, -48, .85, 0x4cb83c);
@@ -1013,7 +1045,7 @@ static void BuildLandmarks(void) {
     }
     /* C2 yellow cottage with its side room */
     Site(YELLOW_X, YELLOW_Z, 0);
-    House(20, 14, 7.5, 0xf0d050, 0xb4472a, 5.5, true, 0x7a3b1a, true, .9, true);
+    House(B_YELLOW, 0, 20, 14, 7.5, 0xf0d050, 0xb4472a, 5.5, true, 0x7a3b1a, true, .9, true);
     Box(10, 5.4, 10, 0xd08040, 15, 2.7, -1);
     Roof(10, 10, 3.6, 0x9a3a20, 5.4, .6, true, 15, -1, 0);
     Box(1.6, 1.5, .3, WIN, 12.6, 3, 4.1); Box(1.6, 1.5, .3, WIN, 17.4, 3, 4.1);
@@ -1035,11 +1067,11 @@ static void BuildLandmarks(void) {
     Pop();
     SolidCircle(-4.6, 76, 1.2); SolidCircle(4.6, 76, 1.2);
     Site(C4_X, C4_Z, PID / 2);                                 /* teal cottage */
-    House(20, 18, 7, 0x3c9c9c, 0xa8461e, 6, true, 0x7a3b1a, true, .9, true);
+    House(B_TEAL, PID / 2, 20, 18, 7, 0x3c9c9c, 0xa8461e, 6, true, 0x7a3b1a, true, .9, true);
     Pop();
     SolidBox(C4_X, C4_Z, 10, 9, PID / 2, .3);
     Site(E4_X, E4_Z, -PID / 2);                                /* timbered house with a round turret */
-    House(20, 18, 8, 0xeadcb4, 0xc43a22, 6, true, 0x7a3b1a, true, .9, true);
+    House(B_TIMBER, -PID / 2, 20, 18, 8, 0xeadcb4, 0xc43a22, 6, true, 0x7a3b1a, true, .9, true);
     for (int x = -9; x <= 9; x += 3) if (abs(x) > 1) Box(.4, 8, .2, 0x4a2a14, x, 4, 9.1);
     Box(20, .4, .2, 0x4a2a14, 0, 4.6, 9.12); Box(20, .4, .2, 0x4a2a14, 0, 7.8, 9.12);
     Cyl(2.2, 2.2, 13, 0xe8e8ec, 12.4, 6.5, -4, 12); Cone(2.7, 3.4, 0xc43a22, 12.4, 14.7, -4, 12);
@@ -1087,7 +1119,7 @@ static void BuildLandmarks(void) {
     }
     /* D5 thatched cottage */
     Site(D5_X, D5_Z, 0);
-    House(11, 8, 4.4, 0xf2ecd0, 0xd8b850, 5, true, 0x2840b0, false, 1.6, false);
+    House(B_THATCH, 0, 11, 8, 4.4, 0xf2ecd0, 0xd8b850, 5, true, 0x2840b0, false, 1.6, false);
     Box(1.2, 2, 1.2, 0xc8c0b0, -3.4, 8.4, 0);
     Pop();
     SolidBox(D5_X, D5_Z, 5.5, 4, 0, .3);
@@ -1307,6 +1339,235 @@ static void BuildPlants(void) {
     }
 }
 
+/* ---- interiors: one room per building, each in its own space, door in the south wall ---- */
+
+static Building *RB;
+static void RBox(double x, double z, double hw, double hd, double rot) {
+    if (RB->nsolids < 32) RB->solids[RB->nsolids++] = (Solid){ (float)x, (float)z, (float)hw, (float)hd, (float)cos(rot), (float)sin(rot), .15f };
+}
+static void RCircle(double x, double z, double r) {
+    if (RB->nsolids < 32) RB->solids[RB->nsolids++] = (Solid){ (float)x, (float)z, 0, 0, 1, 0, (float)r };
+}
+/* a wall seen from inside: one-sided, facing the middle of the room */
+static void WallQuad(double x1, double z1, double x2, double z2, double h, Hex c) {
+    double nx = z2 - z1, nz = -(x2 - x1);
+    if (nx * (x1 + x2) + nz * (z1 + z2) > 0) { nx = -nx; nz = -nz; }
+    SetCol(c);
+    V(x1, 0, z1, nx, 0, nz); V(x2, 0, z2, nx, 0, nz); V(x2, h, z2, nx, 0, nz);
+    V(x1, 0, z1, nx, 0, nz); V(x2, h, z2, nx, 0, nz); V(x1, h, z1, nx, 0, nz);
+}
+/* floor, walls, the way out, and the mat that marks the place for an object */
+static void Shell(double w, double d, double h, bool round, Hex wall, Hex floor, double sx, double sz) {
+    double zs = d / 2;
+    RB->rw = (float)w; RB->rd = (float)d; RB->round = round; RB->spotX = (float)sx; RB->spotZ = (float)sz;
+    if (round) {
+        const int n = 20;
+        double r = w / 2;
+        zs = r * cos(PID / n);
+        for (int k = 0; k < n; k++) {
+            double a0 = (k - .5) * 2 * PID / n, a1 = (k + .5) * 2 * PID / n;
+            WallQuad(sin(a0) * r, cos(a0) * r, sin(a1) * r, cos(a1) * r, h, k % 2 ? wall : Shade0(wall));
+            SetCol(floor);
+            V(0, 0, 0, 0, 1, 0); V(sin(a0) * r, 0, cos(a0) * r, 0, 1, 0); V(sin(a1) * r, 0, cos(a1) * r, 0, 1, 0);
+        }
+    } else {
+        double x = w / 2, z = d / 2;
+        SetCol(floor);
+        V(-x, 0, -z, 0, 1, 0); V(x, 0, -z, 0, 1, 0); V(x, 0, z, 0, 1, 0);
+        V(-x, 0, -z, 0, 1, 0); V(x, 0, z, 0, 1, 0); V(-x, 0, z, 0, 1, 0);
+        WallQuad(-x, -z, x, -z, h, wall); WallQuad(x, -z, x, z, h, Shade0(wall));
+        WallQuad(x, z, -x, z, h, wall); WallQuad(-x, z, -x, -z, h, Shade0(wall));
+        Box(w, .5, .16, 0x5a3c22, 0, .25, -z + .08); Box(.16, .5, d, 0x5a3c22, -x + .08, .25, 0); Box(.16, .5, d, 0x5a3c22, x - .08, .25, 0);
+    }
+    /* the way out: a frame with daylight in it, painted on the wall so that, like the wall, it is
+       only seen from inside and never stands between the camera and the player */
+    static const double DOORWAY[2][3] = { { 1.7, 4.8, .02 }, { 1.35, 4.3, .04 } };
+    for (int k = 0; k < 2; k++) {
+        double hw = DOORWAY[k][0], top = DOORWAY[k][1], z = zs - DOORWAY[k][2];
+        SetCol(k ? 0xd4ecff : 0x5a3c22);
+        V(-hw, 0, z, 0, 0, -1); V(hw, 0, z, 0, 0, -1); V(hw, top, z, 0, 0, -1);
+        V(-hw, 0, z, 0, 0, -1); V(hw, top, z, 0, 0, -1); V(-hw, top, z, 0, 0, -1);
+    }
+    Cyl(1.6, 1.6, .08, 0xe8c860, sx, .04, sz, 24);             /* the place for an object */
+    Cyl(1.25, 1.25, .1, 0xf6e6a8, sx, .05, sz, 24);
+}
+static void Table(double x, double z, double w, double d, double ry, double rz, Hex c) {
+    At(x, 0, z, 0, ry, rz);
+    Box(w, .25, d, c, 0, 1.9, 0);
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sz = -1; sz <= 1; sz += 2) Box(.25, 1.8, .25, c, sx * (w / 2 - .3), .9, sz * (d / 2 - .3));
+    Pop();
+    RBox(x, z, w / 2, d / 2, ry);
+}
+static void Chair(double x, double z, double ry, Hex c) {
+    At(x, 0, z, 0, ry, 0);
+    Box(1.1, .2, 1.1, c, 0, 1.1, 0); Box(1.1, 1.5, .18, c, 0, 1.95, -.46);
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sz = -1; sz <= 1; sz += 2) Box(.16, 1, .16, c, sx * .45, .5, sz * .45);
+    Pop();
+    RBox(x, z, .5, .5, ry);
+}
+/* head towards -z; s scales it (children's beds) */
+static void Bed(double x, double z, double ry, double s, Hex blanket) {
+    At(x, 0, z, 0, ry, 0);
+    Scale(s, s, s);
+    Box(2.8, .9, 5.4, 0x7a4a26, 0, .45, 0); Box(2.6, .4, 5.2, 0xf4f0e4, 0, 1.1, 0); Box(2.64, .44, 3.4, blanket, 0, 1.12, .9);
+    Box(1.8, .35, 1, 0xffffff, 0, 1.45, -1.9); Box(2.8, 2.2, .25, 0x6a3e1e, 0, 1.1, -2.7);
+    Pop();
+    RBox(x, z, 1.4 * s, 2.75 * s, ry);
+}
+static void Fireplace(double x, double z, double ry, double h) {
+    At(x, 0, z, 0, ry, 0);
+    Box(4.4, 4.4, 1.4, 0x9e9eb0, 0, 2.2, 0); Box(3, h - 4.4, 1.1, 0xb8b8c6, 0, 4.4 + (h - 4.4) / 2, -.1);
+    Box(2.4, 2.4, .3, 0x1a1410, 0, 1.2, .6); Box(1.6, .9, .2, 0xff8a2a, 0, .5, .72); Box(.9, .6, .22, 0xffd040, 0, .4, .74);
+    Box(5, .35, 1.8, 0x6a3e1e, 0, 4.55, 0);
+    Pop();
+    RBox(x, z, 2.3, .9, ry);
+}
+/* cupboard with three shelves; full puts things on them */
+static void Shelf(double x, double z, double ry, double w, bool full) {
+    static const Hex THING[5] = { 0xd04040, 0x3a7ad0, 0xe8c040, 0x4aa85a, 0xf4f0e4 };
+    At(x, 0, z, 0, ry, 0);
+    Box(w, 4.8, 1.1, 0x7a4a26, 0, 2.4, 0);
+    for (int i = 0; i < 3; i++) {
+        Box(w - .4, 1.1, .2, 0x3a2414, 0, 1.0 + 1.4 * i, .48);
+        for (int k = 0; full && k < (int)(w - .6); k++) Box(.5, .5 + .2 * ((i + k) % 2), .3, THING[(i * 3 + k) % 5], -w / 2 + .8 + k, .75 + 1.4 * i + .1 * ((i + k) % 2), .5);
+    }
+    Pop();
+    RBox(x, z, w / 2, .55, ry);
+}
+static void Barrel(double x, double z) {
+    Cyl(.85, .85, 1.9, 0x8a5a2a, x, .95, z, 12); Cyl(.9, .9, .15, 0x3a3a3a, x, .5, z, 12); Cyl(.9, .9, .15, 0x3a3a3a, x, 1.45, z, 12);
+    RCircle(x, z, .9);
+}
+static void Rug(double x, double z, double w, double d, Hex c, Hex edge) {
+    Box(w, .05, d, edge, x, .025, z); Box(w - .8, .07, d - .8, c, x, .035, z);
+}
+static void Window(double x, double y, double z, double ry) {
+    At(x, y, z, 0, ry, 0);
+    Box(3.2, 2.8, .12, 0xf6f0e0, 0, 0, 0); Box(2.7, 2.3, .16, 0xbfe4ff, 0, 0, 0); Box(.14, 2.3, .2, 0xf6f0e0, 0, 0, 0); Box(2.7, .14, .2, 0xf6f0e0, 0, 0, 0);
+    Pop();
+}
+
+static void BuildRooms(void) {
+    const Hex wood = 0x8a5a34, dark = 0x6a3e1e;
+    for (int b = 0; b < NUM_BUILDINGS; b++) {
+        RB = &BUILDINGS[b];
+        RB->nsolids = 0;
+        B = &SCENE.room[b];
+        Identity();
+        switch (b) {
+        case B_CASTLE:                                         /* great hall: thrones, pillars, banners, a long table */
+            Shell(40, 28, 13, false, 0xb8b8c6, 0x8c8c9c, 14, 2);
+            Rug(0, 1, 5, 24, 0xb02030, 0xe0b440);
+            Box(16, .5, 5, 0x9e9eb0, 0, .25, -11.4);
+            for (int s = -1; s <= 1; s += 2) {
+                Box(2.4, 1.6, 2.2, 0xb02030, s * 3, 1.3, -11.8); Box(2.8, 5.4, .5, 0xe0b440, s * 3, 3.2, -12.9); Sph(.5, 0xe0b440, s * 3, 6.2, -12.9);
+                for (int k = 0; k < 2; k++) { Cyl(1, 1.1, 13, 0x9e9eb0, s * 9, 6.5, -3 + k * 10, 16); RCircle(s * 9, -3 + k * 10, 1.1); }
+                Box(2.6, 6, .12, s < 0 ? 0x783c8c : 0xcd233c, s * 13, 7.5, -13.9); Box(1, 1, .16, 0xfcfc54, s * 13, 8, -13.86);
+                Window(s * 19.9, 6, 2, PID / 2);
+            }
+            RBox(0, -11.6, 8, 2.6, 0);
+            Table(-14.5, 4, 4, 12, 0, 0, dark);
+            for (int k = 0; k < 3; k++) Chair(-11.6, 0 + k * 4, -PID / 2, dark);
+            break;
+        case B_YELLOW:                                         /* Mother Hubbard's kitchen, cupboard bare */
+            Shell(24, 16, 7, false, 0xf3e2a8, 0xb07840, 6.5, 3.5);
+            Fireplace(0, -7.3, 0, 7);
+            Rug(0, -1.5, 8, 5, 0xc85a4a, 0xf0e0c0);
+            Table(-6.5, 1.5, 5, 3, 0, 0, wood); Chair(-6.5, -.9, 0, wood); Chair(-6.5, 3.9, PID, wood);
+            Shelf(11.4, -3, -PID / 2, 5, false);
+            Bed(-10.2, -4.6, 0, 1, 0x5a8ad0);
+            Window(-11.95, 4, 3, PID / 2); Window(7, 4, -7.95, 0);
+            break;
+        case B_SHED:                                           /* workbench, barrels, crates */
+            Shell(12, 10, 5.5, false, 0xc9b48a, 0x8a6a48, 2.8, 1.6);
+            Table(-2.6, -4, 5.6, 1.6, 0, 0, dark);
+            Box(1.6, .3, .5, 0x9a9aa6, -3.6, 2.2, -4); Box(.3, .3, 1.2, 0xd04040, -1.4, 2.2, -4);
+            Barrel(4.6, -3.8); Barrel(4.7, -1.8);
+            Box(1.8, 1.8, 1.8, 0xb08a54, -4.8, .9, 1.2); Box(1.4, 1.4, 1.4, 0xa07a48, -4.8, 2.5, 1.2); RBox(-4.8, 1.2, .9, .9, 0);
+            Window(5.95, 3.2, 1.5, PID / 2);
+            break;
+        case B_PUMPKIN:                                        /* one round room inside the pumpkin */
+            Shell(20, 20, 8, true, 0xf2a040, 0xd8b070, 4.8, 3.6);
+            Rug(0, -1, 7, 7, 0x5aa04a, 0xf0e0a0);
+            Cyl(2, 2, .25, wood, 0, 1.9, -3.6, 20); Cyl(.4, .6, 1.8, wood, 0, .9, -3.6, 12); RCircle(0, -3.6, 2);
+            Chair(-2.9, -3.6, PID / 2, wood); Chair(2.9, -3.6, -PID / 2, wood);
+            Sph(.7, 0xf07a22, 0, 2.5, -3.6);
+            Bed(-5.6, .5, 0, 1, 0x4aa85a);
+            Box(2.2, 2.4, 1.6, 0x3a3a3a, 5.6, 1.2, -3.2); Cyl(.6, .6, .7, 0x6a6a72, 5.6, 2.75, -3.2, 12); RBox(5.6, -3.2, 1.1, .8, 0);
+            break;
+        case B_SCHOOL:                                         /* blackboard, teacher's desk, two rows of desks */
+            Shell(20, 26, 8, false, 0xf0ead8, 0xa87848, 7.4, 9.6);
+            Box(9.4, 3.8, .12, 0x6a3e1e, 0, 4.4, -12.94); Box(9, 3.4, .16, 0x23402e, 0, 4.4, -12.92);
+            Box(3, .1, .2, 0xf4f4f4, -1.5, 5.2, -12.82); Box(2, .1, .2, 0xf4f4f4, 1, 4.2, -12.82);
+            Table(0, -9.4, 4.4, 1.8, 0, 0, dark); Sph(.6, 0x3a7ad0, 1.4, 2.7, -9.4); Box(.9, .2, .7, 0xd04040, -1.2, 2.1, -9.4);
+            for (int s = -1; s <= 1; s += 2)
+                for (int k = 0; k < 3; k++) {
+                    Table(s * 5, -4.5 + k * 4.2, 3, 1.3, 0, 0, wood);
+                    Box(2.6, .2, .7, wood, s * 5, 1.0, -3.2 + k * 4.2); Box(.2, 1, .7, wood, s * 5 - 1.1, .5, -3.2 + k * 4.2); Box(.2, 1, .7, wood, s * 5 + 1.1, .5, -3.2 + k * 4.2);
+                    RBox(s * 5, -3.2 + k * 4.2, 1.3, .35, 0);
+                }
+            for (int k = 0; k < 2; k++) { Window(-9.95, 4.6, -5 + k * 9, PID / 2); Window(9.95, 4.6, -5 + k * 9, PID / 2); }
+            break;
+        case B_CROOKED:                                        /* nothing in here stands straight */
+            Shell(16, 12, 7, false, 0xa87a54, 0x6e4a2c, 4.8, 2.6);
+            Table(-3, -2, 4.2, 2.6, .3, .12, dark); Chair(-3.6, .6, PID + .5, dark); Chair(-.2, -2.6, -1.2, dark);
+            Bed(5.6, -3, .22, .95, 0x7a5aa0);
+            Shelf(-7.4, 1.5, PID / 2 + .12, 3.6, true);
+            BoxR(2.2, 1.6, .12, 0xe0b440, -1, 4.6, -5.94, 0, 0, .25); BoxR(1.8, 1.2, .14, 0x4a7ab0, -1, 4.6, -5.92, 0, 0, .25);
+            BoxR(1.4, 1.8, .12, 0xe0b440, 3, 4.2, -5.94, 0, 0, -.3); BoxR(1, 1.4, .14, 0xb04a4a, 3, 4.2, -5.92, 0, 0, -.3);
+            At(-7.95, 4, -3, 0, PID / 2, 0); RotZ(.18); Box(3.2, 2.8, .12, 0xf6f0e0, 0, 0, 0); Box(2.7, 2.3, .16, 0xbfe4ff, 0, 0, 0); Pop();
+            break;
+        case B_SHOE:                                           /* a row of little beds and a big pot of soup */
+            Shell(30, 12, 7, false, 0xe8c9a0, 0x9a6a3c, 9, 2.8);
+            for (int k = 0; k < 6; k++) Bed(-12.6 + k * 3.4, -3.9, 0, .62, k % 2 ? 0xd05a6a : 0x5a8ad0);
+            Box(2.6, 2.6, 2, 0x3a3a3a, 13.2, 1.3, -3.8); Cyl(1, .8, 1.2, 0x2a2a30, 13.2, 3.2, -3.8, 14); Cyl(.85, .85, .1, 0xe09a3c, 13.2, 3.75, -3.8, 14);
+            RBox(13.2, -3.8, 1.3, 1, 0);
+            Table(-8, 3, 7, 2.2, 0, 0, wood);
+            for (int k = 0; k < 3; k++) Chair(-10.4 + k * 2.4, 1.2, 0, wood);
+            Rug(3, 1.5, 6, 4, 0xc8884a, 0xf0e0c0);
+            Window(-14.95, 4, 1, PID / 2); Window(14.95, 4, 1.5, PID / 2);
+            break;
+        case B_TEAL:                                           /* bed, hearth, table, a full cupboard */
+            Shell(24, 18, 7, false, 0x9fd0cc, 0xb58a5a, 5.6, 4.4);
+            Fireplace(-4, -8.3, 0, 7);
+            Bed(9.6, -5.6, 0, 1, 0xe0b440);
+            Rug(-2, 0, 9, 6, 0x3c9c9c, 0xf0e0c0);
+            Table(-7.4, 3.4, 4.6, 2.8, 0, 0, wood); Chair(-7.4, 1.2, 0, wood); Chair(-7.4, 5.6, PID, wood);
+            Shelf(-11.4, -3, PID / 2, 4.6, true);
+            Window(11.95, 4, 3, PID / 2); Window(4, 4, -8.95, 0);
+            break;
+        case B_TIMBER:                                         /* an inn: counter, barrels, round tables */
+            Shell(24, 18, 8, false, 0xeadcb4, 0x8a5a34, 8.4, 3.4);
+            for (int k = -2; k <= 2; k++) Box(.5, 8, .14, 0x4a2a14, k * 5, 4, -8.93);
+            Box(24, .5, .14, 0x4a2a14, 0, 5.2, -8.92);
+            Box(13, 2.4, 1.6, dark, -3.5, 1.2, -4.6); Box(13.4, .25, 2, wood, -3.5, 2.5, -4.6); RBox(-3.5, -4.6, 6.6, .9, 0);
+            Barrel(-9, -7.6); Barrel(-6.8, -7.6); Barrel(-4.6, -7.6);
+            Shelf(2, -8.4, 0, 5, true);
+            for (int s = 0; s < 2; s++) {
+                double x = s ? 9.2 : -8.4, z = s ? -2.4 : 3.2;
+                Cyl(1.6, 1.6, .22, wood, x, 1.8, z, 16); Cyl(.3, .5, 1.7, wood, x, .85, z, 10); RCircle(x, z, 1.6);
+                Cyl(.5, .5, 1.1, dark, x + (s ? -2.3 : 2.3), .55, z, 10); RCircle(x + (s ? -2.3 : 2.3), z, .5);
+                Cyl(.5, .5, 1.1, dark, x, .55, z + 2.3, 10); RCircle(x, z + 2.3, .5);
+            }
+            Window(-11.95, 4.4, 2, PID / 2); Window(11.95, 4.4, 4, PID / 2);
+            break;
+        case B_THATCH:                                         /* one small room: bed, table and a candle */
+            Shell(15, 11, 5.5, false, 0xf2ecd0, 0xa07a4a, 3.6, 2.2);
+            Bed(-5.4, -2.4, 0, .9, 0xd04040);
+            Table(4.2, -3.6, 3.4, 2, 0, 0, wood);
+            Cyl(.35, .45, .15, 0xe0b440, 4.2, 2.1, -3.6, 12); Cyl(.14, .14, .9, 0xf4f0e4, 4.2, 2.6, -3.6, 8); SphS(.16, 0xff9a2a, 4.2, 3.2, -3.6, 1, 1.6, 1);
+            Rug(0, .5, 5, 3.4, 0x2840b0, 0xf0e0c0);
+            Shelf(-.5, -4.9, 0, 3, true);
+            Window(7.45, 3.2, 1, PID / 2);
+            break;
+        }
+    }
+    Identity();
+    B = &SCENE.scenery;
+}
+
 /* ---- sky ---- */
 
 static void BuildSky(void) {
@@ -1478,6 +1739,7 @@ void SceneGenerate(const char *dumpDir) {
     BuildTerrain(dumpDir);
     BuildLandmarks();
     BuildPlants();
+    BuildRooms();
     SCENE.smoke[0] = (Vector3){ (float)(YELLOW_X + 5.6), (float)(H(YELLOW_X, YELLOW_Z) + 12.6), (float)(YELLOW_Z - 2.1) };
     SCENE.smoke[1] = (Vector3){ (float)(SHOE_X + 8.8), (float)(H(SHOE_X, SHOE_Z) + 24.2), (float)(SHOE_Z - 2.2) };
     SCENE.smoke[2] = (Vector3){ (float)(D5_X - 3.4), (float)(H(D5_X, D5_Z) + 9.6), (float)D5_Z };

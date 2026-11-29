@@ -35,12 +35,15 @@ static const Npc NPC_TABLE[NUM_QUESTS] = {
 };
 
 /* hiding places for lost items, spread over the screens */
-const float SPOTS[NUM_SPOTS][2] = {
+const float SPOTS[NUM_OUT_SPOTS][2] = {
     {-150,-130}, {-140, -96}, {-110, -40}, {-196,  36}, {-150,  30}, {-190, 100}, {-130, 110},
     {-100,  84}, { -24, 100}, {  30, 112}, {  70, 104}, { 150, 112}, { 196,  92}, { 150,  60},
     { 196,  50}, { 140,  14}, { 109,  -8}, { 150, -40}, { 150,-100}, { 104,-124}, { 200, -96},
     { -20, -60}, {  26,   6}, { -70,-128}, { -29,  66}, {  76, -46}, {-196, -90},
 };
+
+#define START_X 0.0f
+#define START_Z ((float)WorldRiverZ(0) - 13)
 
 /* ---- small deterministic RNG ---- */
 static unsigned rngState = 1;
@@ -48,6 +51,7 @@ static unsigned Rnd(void) {
     rngState = rngState * 1664525u + 1013904223u;
     return rngState >> 8;
 }
+static float RndF(float lo, float hi) { return lo + (hi - lo) * (float)(Rnd() % 100000) / 100000.0f; }
 
 /* signed distance from a point to a solid, and the direction straight out of it */
 static float SolidDist(const Solid *o, float x, float z, float *nx, float *nz) {
@@ -67,12 +71,47 @@ static float SolidDist(const Solid *o, float x, float z, float *nx, float *nz) {
     return d - o->r;
 }
 
+/* indoors the room's furniture is in the way; outdoors, the valley's scenery */
+static const Solid *Solids(int *n) {
+    if (G.inside >= 0) { *n = BUILDINGS[G.inside].nsolids; return BUILDINGS[G.inside].solids; }
+    *n = NUM_SOLIDS;
+    return SOLIDS;
+}
+float GameRoomSouth(const Building *b) { return b->round ? b->rw / 2 * 0.9877f : b->rd / 2; }
+static bool RoomHolds(const Building *b, float x, float z, float pad) {
+    if (b->round) return hypotf(x, z) <= GameRoomSouth(b) - pad;
+    return fabsf(x) <= b->rw / 2 - pad && fabsf(z) <= b->rd / 2 - pad;
+}
+
 bool GameBlocked(float x, float z, float radius) {
-    if (!WorldInside(x, z)) return true;
+    if (G.inside >= 0 ? !RoomHolds(&BUILDINGS[G.inside], x, z, radius) : !WorldInside(x, z)) return true;
+    int n;
+    const Solid *sol = Solids(&n);
     float nx, nz;
-    for (int i = 0; i < NUM_SOLIDS; i++)
-        if (SolidDist(&SOLIDS[i], x, z, &nx, &nz) < radius) return true;
+    for (int i = 0; i < n; i++)
+        if (SolidDist(&sol[i], x, z, &nx, &nz) < radius) return true;
     return false;
+}
+
+/* hiding spot s: where it is, which building it is in (-1 outdoors), and where that is on the map */
+static void Spot(int s, float *x, float *z, int *where, float *mx, float *mz) {
+    if (s < NUM_OUT_SPOTS) { *x = *mx = SPOTS[s][0]; *z = *mz = SPOTS[s][1]; *where = -1; return; }
+    const Building *b = &BUILDINGS[s - NUM_OUT_SPOTS];
+    *x = b->spotX; *z = b->spotZ; *where = s - NUM_OUT_SPOTS;
+    *mx = b->doorX; *mz = b->doorZ;
+}
+void GameItemPlace(int i, float *x, float *z) {
+    if (G.items[i].where < 0) { *x = G.items[i].x; *z = G.items[i].z; }
+    else { *x = BUILDINGS[G.items[i].where].doorX; *z = BUILDINGS[G.items[i].where].doorZ; }
+}
+
+static void GooseTarget(void) {
+    for (int tries = 0; tries < 30; tries++) {             /* somewhere free in the southern middle screen */
+        float x = RndF(-27, 27), z = RndF(93, 146);
+        if (GameBlocked(x, z, GOOSE_SIZE)) continue;
+        G.goose.tx = x; G.goose.tz = z;
+        return;
+    }
 }
 
 void GameInit(unsigned seed) {
@@ -85,10 +124,12 @@ void GameInit(unsigned seed) {
     }
     memset(&G, 0, sizeof(G));
     memcpy(G.npcs, NPC_TABLE, sizeof(NPC_TABLE));
+    G.inside = -1;
 
-    /* shuffle items over the hiding spots, keeping each away from its owner */
+    /* shuffle items over the hiding spots (outdoors and one in every building), each away from its owner */
     rngState = seed ? seed : 1;
-    int order[NUM_SPOTS];
+    int order[NUM_SPOTS], where;
+    float x, z, mx, mz;
     for (int tries = 0; tries < 500; tries++) {
         for (int i = 0; i < NUM_SPOTS; i++) order[i] = i;
         for (int i = NUM_SPOTS - 1; i > 0; i--) {
@@ -96,30 +137,78 @@ void GameInit(unsigned seed) {
             int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
         }
         bool ok = true;
-        for (int i = 0; i < NUM_QUESTS && ok; i++)
-            ok = hypotf(SPOTS[order[i]][0] - G.npcs[i].x, SPOTS[order[i]][1] - G.npcs[i].z) >= ITEM_MIN_DIST;
+        for (int i = 0; i < NUM_QUESTS && ok; i++) {
+            Spot(order[i], &x, &z, &where, &mx, &mz);
+            ok = hypotf(mx - G.npcs[i].x, mz - G.npcs[i].z) >= ITEM_MIN_DIST;
+        }
         if (ok) break;
     }
-    for (int i = 0; i < NUM_QUESTS; i++)
-        G.items[i] = (Item){ SPOTS[order[i]][0], SPOTS[order[i]][1], ITEM_GROUND };
+    for (int i = 0; i < NUM_QUESTS; i++) {
+        Spot(order[i], &x, &z, &where, &mx, &mz);
+        G.items[i] = (Item){ x, z, ITEM_GROUND, where };
+    }
 
-    G.player = (Player){ .x = 0, .z = 20, .facing = PI, .held = -1 };   /* on the road south of Banbury Cross, looking at it */
+    /* start in the middle of the southern edge, by the river, looking north up the valley */
+    G.player = (Player){ .x = START_X, .z = START_Z, .facing = PI, .held = -1 };
+    G.goose = (Goose){ .x = 14, .z = 128, .tx = 14, .tz = 128, .wait = 1 };
+    G.intro = 1;                          /* no opening flight unless whoever runs the game asks for one */
+}
+
+/* The opening flight: on the goose's back from beyond the western edge, east across the valley,
+   curving south and gliding down to land beside the starting place. */
+void GameIntroPose(float u, Vector3 *pos, float *heading) {
+    float x[2], z[2], y = 0;
+    for (int k = 0; k < 2; k++) {
+        float v = fminf(1.0f, fmaxf(0.0f, u + k * 0.004f)), p = 1 - (1 - v) * (1 - v), s = v < 0.2f ? 0 : (v - 0.2f) / 0.8f;
+        s = s * s * (3 - 2 * s);
+        x[k] = -250 + (START_X + 5 + 250) * p;
+        z[k] = -34 + (START_Z - 2 + 34) * s;
+        if (k == 0) {
+            float d = v < 0.5f ? 0 : fminf(1.0f, (v - 0.5f) / 0.45f);
+            d = d * d * (3 - 2 * d);
+            y = (float)WorldH(x[0], z[0]) + 46 * (1 - d) + (1 - d) * 1.5f * sinf(v * 40);
+        }
+    }
+    *pos = (Vector3){ x[0], y, z[0] };
+    *heading = atan2f(x[1] - x[0], z[1] - z[0]);
+    if (u >= 0.996f) *heading = PI / 2;
+}
+void GameEndIntro(void) {
+    Vector3 p;
+    float h;
+    GameIntroPose(1, &p, &h);
+    G.intro = 1;
+    G.player.x = START_X; G.player.z = START_Z; G.player.facing = PI;
+    G.goose = (Goose){ .x = p.x, .z = p.z, .tx = p.x, .tz = p.z, .facing = h, .wait = 2.5f };
 }
 
 void GameMovePlayer(float dx, float dz) {
     float x = G.player.x + dx, z = G.player.z + dz, nx, nz;
+    int n;
+    const Solid *sol = Solids(&n);
     for (int pass = 0; pass < 3; pass++)
-        for (int i = 0; i < NUM_SOLIDS; i++) {
-            float d = SolidDist(&SOLIDS[i], x, z, &nx, &nz);
+        for (int i = 0; i < n; i++) {
+            float d = SolidDist(&sol[i], x, z, &nx, &nz);
             if (d < PLAYER_R) { x += nx * (PLAYER_R - d); z += nz * (PLAYER_R - d); }
         }
-    /* the map's edge, and the river along the south */
-    float lim = WORLD_W / 2 - 3;
-    if (x < -lim) x = -lim;
-    if (x > lim) x = lim;
-    if (z < -WORLD_D / 2 + 3) z = -WORLD_D / 2 + 3;
-    float south = (float)WorldRiverZ(x) - 11;
-    if (z > south) z = south;
+    if (G.inside >= 0) {                                   /* the room's walls */
+        const Building *b = &BUILDINGS[G.inside];
+        if (b->round) {
+            float r = hypotf(x, z), lim = GameRoomSouth(b) - PLAYER_R;
+            if (r > lim) { x *= lim / r; z *= lim / r; }
+        } else {
+            float lx = b->rw / 2 - PLAYER_R, lz = b->rd / 2 - PLAYER_R;
+            x = x < -lx ? -lx : x > lx ? lx : x;
+            z = z < -lz ? -lz : z > lz ? lz : z;
+        }
+    } else {                                               /* the map's edge, and the river along the south */
+        float lim = WORLD_W / 2 - 3;
+        if (x < -lim) x = -lim;
+        if (x > lim) x = lim;
+        if (z < -WORLD_D / 2 + 3) z = -WORLD_D / 2 + 3;
+        float south = (float)WorldRiverZ(x) - 11;
+        if (z > south) z = south;
+    }
     G.player.x = x;
     G.player.z = z;
 }
@@ -127,16 +216,18 @@ void GameMovePlayer(float dx, float dz) {
 Target GameFindTarget(void) {
     Target best = { TARGET_NONE, -1 };
     float bestScore = 1.0f;       /* distance as a fraction of reach; must be < 1 */
+    bool out = G.inside < 0;      /* every character lives outdoors */
     /* carrying exactly what a character in reach wants always beats nearby clutter */
     int h = G.player.held;
-    if (h >= 0 && !G.npcs[h].done &&
+    if (out && h >= 0 && !G.npcs[h].done &&
         hypotf(G.npcs[h].x - G.player.x, G.npcs[h].z - G.player.z) < NPC_REACH)
         return (Target){ TARGET_NPC, h };
     for (int i = 0; i < NUM_QUESTS; i++) {
-        if (G.items[i].state == ITEM_GROUND) {
+        if (G.items[i].state == ITEM_GROUND && G.items[i].where == G.inside) {
             float s = hypotf(G.items[i].x - G.player.x, G.items[i].z - G.player.z) / ITEM_REACH;
             if (s < bestScore) { bestScore = s; best = (Target){ TARGET_ITEM, i }; }
         }
+        if (!out) continue;
         float s = hypotf(G.npcs[i].x - G.player.x, G.npcs[i].z - G.player.z) / NPC_REACH;
         if (s < bestScore) { bestScore = s; best = (Target){ TARGET_NPC, i }; }
     }
@@ -149,11 +240,7 @@ void GameAction(void) {
     Player *p = &G.player;
     if (t.type == TARGET_ITEM) {
         int old = p->held;
-        if (old >= 0) {                       /* one thing at a time: swap */
-            G.items[old].state = ITEM_GROUND;
-            G.items[old].x = G.items[t.index].x;
-            G.items[old].z = G.items[t.index].z;
-        }
+        if (old >= 0) G.items[old] = (Item){ G.items[t.index].x, G.items[t.index].z, ITEM_GROUND, G.inside };   /* one thing at a time: swap */
         G.items[t.index].state = ITEM_HELD;
         p->held = t.index;
     } else if (t.type == TARGET_NPC) {
@@ -177,11 +264,78 @@ void GameAction(void) {
 void GameDrop(void) {
     Player *p = &G.player;
     if (p->held < 0 || G.won) return;
-    G.items[p->held] = (Item){ p->x, p->z, ITEM_GROUND };
+    G.items[p->held] = (Item){ p->x, p->z, ITEM_GROUND, G.inside };
     p->held = -1;
 }
 
+/* Doors swing open as the player comes up to them; walking into an open doorway leads inside, and
+   walking back to the room's door leads out again. */
+static void UpdateDoors(float dt) {
+    Player *p = &G.player;
+    if (G.inside >= 0) {
+        const Building *b = &BUILDINGS[G.inside];
+        if (p->z > GameRoomSouth(b) - PLAYER_R - 0.45f && fabsf(p->x) < 1.5f) {
+            p->x = b->doorX + sinf(b->face) * 3.8f;
+            p->z = b->doorZ + cosf(b->face) * 3.8f;
+            p->facing += b->face;                      /* keep walking the same way: the room's south is the way its door looks out */
+            G.doorOpen[G.inside] = 1;
+            G.inside = -1;
+        }
+        return;
+    }
+    for (int i = 0; i < NUM_BUILDINGS; i++) {
+        const Building *b = &BUILDINGS[i];
+        float dx = p->x - b->doorX, dz = p->z - b->doorZ;
+        float out = dx * sinf(b->face) + dz * cosf(b->face), side = dx * cosf(b->face) - dz * sinf(b->face);
+        bool near = out > -1 && out < 9 && fabsf(side) < 6;
+        G.doorOpen[i] += ((near ? 1.0f : 0.0f) - G.doorOpen[i]) * fminf(1.0f, dt * 5.0f);
+        if (near && out < 2.3f && fabsf(side) < fmaxf(b->doorW / 2, 1.3f) && G.doorOpen[i] > 0.55f) {
+            G.inside = i;
+            p->x = 0;
+            p->z = GameRoomSouth(b) - 3.8f;
+            p->facing -= b->face;
+            return;
+        }
+    }
+}
+
+/* the goose waddles from place to place in its meadow, and honks when the player bumps into it */
+static void UpdateGoose(float dt) {
+    Goose *g = &G.goose;
+    if (g->cool > 0) g->cool -= dt;
+    if (G.inside >= 0) return;
+    float px = G.player.x - g->x, pz = G.player.z - g->z;
+    if (hypotf(px, pz) < PLAYER_R + 0.9f * GOOSE_SIZE && g->cool <= 0) {
+        G.honk = true;
+        g->cool = 1.3f;
+        g->wait = 0;
+        GooseTarget();
+        if ((g->tx - g->x) * px + (g->tz - g->z) * pz > 0) GooseTarget();     /* try once more for a way that leads away */
+    }
+    if (g->wait > 0) { g->wait -= dt; return; }
+    float dx = g->tx - g->x, dz = g->tz - g->z, d = hypotf(dx, dz);
+    if (d < 0.6f) { g->wait = RndF(0.4f, 2.6f); GooseTarget(); return; }
+    float speed = g->cool > 0 ? 11.0f : 5.5f;                                  /* it scurries off after a bump */
+    float nx = g->x + dx / d * speed * dt, nz = g->z + dz / d * speed * dt;
+    if (GameBlocked(nx, nz, 0.8f * GOOSE_SIZE)) { GooseTarget(); return; }
+    g->x = nx; g->z = nz;
+    float diff = atan2f(dx, dz) - g->facing;
+    while (diff > PI) diff -= 2 * PI;
+    while (diff < -PI) diff += 2 * PI;
+    g->facing += diff * fminf(1.0f, dt * 8.0f);
+    g->phase += dt * speed * 0.9f;
+}
+
 void GameUpdate(float dt) {
+    if (G.intro < 1) {                    /* nothing else happens until the goose has landed */
+        Vector3 p;
+        float h;
+        G.intro += dt / INTRO_SECONDS;
+        GameIntroPose(G.intro, &p, &h);
+        G.player.x = p.x; G.player.z = p.z;
+        if (G.intro >= 1) { GameEndIntro(); G.honk = true; }
+        return;
+    }
     if (!G.won) G.time += dt;
     for (int i = 0; i < NUM_QUESTS; i++) {
         if (G.npcs[i].bubbleTimer > 0) {
@@ -189,4 +343,6 @@ void GameUpdate(float dt) {
             if (G.npcs[i].bubbleTimer <= 0) G.npcs[i].bubble = BUBBLE_NONE;
         }
     }
+    UpdateDoors(dt);
+    UpdateGoose(dt);
 }

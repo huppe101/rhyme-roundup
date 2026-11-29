@@ -11,6 +11,11 @@ all over the land. Walk around, find them, and bring each one back to its owner.
   what they are missing.
 - Bring the right thing and you score a point. Return all 18 to finish.
 - Every game shuffles the hiding places, so no two rounds are the same.
+- Every building can be entered: walk up to a door and it swings open, walk
+  through and you are inside. Each room has a spot where a lost thing may be hiding.
+- The game opens with you arriving on the back of a big goose, flying in from the west
+  and landing by the river (Space skips it). Afterwards the goose wanders the meadow
+  where you start. Bump into it and it honks.
 
 ![Old King Cole showing a picture of the bowl he lost](assets/screenshot-bubble.png)
 
@@ -19,12 +24,12 @@ all over the land. Walk around, find them, and bring each one back to its owner.
 | What | Used for |
 |------|----------|
 | C (C99) | all game code, about 3,300 lines in `src/` |
-| [raylib 5.5](https://www.raylib.com) | window, input, 2D/3D drawing; linked statically |
+| [raylib 5.5](https://www.raylib.com) | window, input, 2D/3D drawing, sound; linked statically |
 | OpenGL 3.3 / GLSL 330 | a lit shader (sun, sky light, baked sun shadows, haze, filmic tone mapping) and a sky shader |
 | make + clang | build (`make`, `make test`, `make app`) |
 | sips, iconutil, codesign | macOS app bundle and icon (`make app`) |
 
-There are no model, texture or sound files. Every building, character and item
+There are no model, texture or sound files (the goose's honk is synthesised). Every building, character and item
 is assembled in code from basic shapes. The world is Nursery Valley: a 7 x 5
 grid of "screens" (A1 to G5) joined into one walkable valley, with a castle
 and four walled homes in the middle, Banbury Cross at the centre, the shoe
@@ -63,6 +68,7 @@ The camera stays behind you and turns with you. While you stand still, the mouse
 |-------|--------|
 | Up / Down (or W / S) | walk forward / back |
 | Left / Right (or A / D) | turn (the view turns with you) |
+| Walk up to a door | it opens; walk through to go inside, and back to the door to leave |
 | Walk up to an item | pick it up, or swap it for the one you carry |
 | Walk up to a character | they show what they want, and take it if you carry it |
 | Mouse (standing still) | look around; the view swings back behind you when you move |

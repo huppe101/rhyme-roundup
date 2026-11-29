@@ -118,6 +118,7 @@ static void DrawMap(void) {
     }
     /* player arrow points where the camera looks */
     Vector2 pp = { MX(G.player.x), MY(G.player.z) };
+    if (G.inside >= 0) pp = (Vector2){ MX(BUILDINGS[G.inside].doorX), MY(BUILDINGS[G.inside].doorZ) };   /* indoors: shown at the door */
     float yaw = PI - G.player.facing + lookYaw;
     Vector2 f = { sinf(yaw), -cosf(yaw) };
     DrawCircleV(pp, 9, (Color){ 255, 255, 255, 200 });
@@ -145,7 +146,19 @@ static void DrawChecklist(void) {
 
 static void DrawHud(Camera3D cam) {
     int sw = UiW(), sh = UiH();
-    for (int i = 0; i < NUM_QUESTS; i++)
+    if (G.intro < 1) {                     /* during the opening flight: just the title, then a hint */
+        float a = fminf(1.0f, fminf(G.intro / 0.05f, (0.42f - G.intro) / 0.08f));
+        if (a > 0) {
+            const char *title = "Rhyme Roundup";
+            int tw = MeasureText(title, 72);
+            DrawText(title, sw / 2 - tw / 2 + 3, 113, 72, (Color){ 20, 30, 60, (unsigned char)(a * 150) });
+            DrawText(title, sw / 2 - tw / 2, 110, 72, (Color){ 255, 236, 140, (unsigned char)(a * 255) });
+        }
+        const char *skip = "Space: skip";
+        DrawText(skip, sw - MeasureText(skip, 16) - 20, sh - 30, 16, (Color){ 255, 255, 255, 170 });
+        return;
+    }
+    for (int i = 0; i < NUM_QUESTS && G.inside < 0; i++)
         if (G.npcs[i].bubble != BUBBLE_NONE) DrawBubble(&G.npcs[i], i, cam);
 
     /* score */
@@ -195,9 +208,38 @@ static void DrawHud(Camera3D cam) {
     }
 }
 
+static Camera3D MakeCamera(void);
+
+/* the opening flight is filmed from behind and above the goose; over the landing the camera swings
+   round to where the game's own camera will be */
+static Camera3D IntroCamera(void) {
+    Vector3 p;
+    float h, u = G.intro, k = u < 0.86f ? 0 : fminf(1.0f, (u - 0.86f) / 0.14f);
+    GameIntroPose(u, &p, &h);
+    k = k * k * (3 - 2 * k);
+    Vector3 pos = { p.x - sinf(h) * 30 + cosf(h) * 9, p.y + 12, p.z - cosf(h) * 30 - sinf(h) * 9 };
+    Vector3 target = { p.x + sinf(h) * 5, p.y + 3, p.z + cosf(h) * 5 };
+    float keep = G.intro;
+    G.intro = 1;                                   /* ask for the camera as it will be once the player stands at the start */
+    Player was = G.player;
+    Vector3 e;
+    GameIntroPose(1, &e, &h);
+    G.player.x = 0; G.player.z = e.z + 2; G.player.facing = PI;
+    Camera3D end = MakeCamera();
+    G.player = was;
+    G.intro = keep;
+    pos = (Vector3){ pos.x + (end.position.x - pos.x) * k, pos.y + (end.position.y - pos.y) * k, pos.z + (end.position.z - pos.z) * k };
+    target = (Vector3){ target.x + (end.target.x - target.x) * k, target.y + (end.target.y - target.y) * k, target.z + (end.target.z - target.z) * k };
+    float floorY = GroundHeight(pos.x, pos.z) + 2.0f;
+    if (pos.y < floorY) pos.y = floorY;
+    return (Camera3D){ pos, target, { 0, 1, 0 }, 55.0f, CAMERA_PERSPECTIVE };
+}
+
 static Camera3D MakeCamera(void) {
+    if (G.intro < 1) return IntroCamera();
     Vector3 target = { G.player.x, GroundHeight(G.player.x, G.player.z) + 1.7f * ACTOR_SCALE, G.player.z };
     float yaw = PI - G.player.facing + lookYaw, elev = camElev, dist = camDist;
+    if (G.inside >= 0) { elev = fminf(elev + 0.22f, 1.35f); dist *= 0.85f; }     /* indoors: a little higher and closer */
     Vector3 f = { sinf(yaw), 0, -cosf(yaw) };
     Vector3 pos = { target.x - f.x * dist * cosf(elev), target.y + dist * sinf(elev),
                     target.z - f.z * dist * cosf(elev) };
@@ -215,6 +257,12 @@ static void Restart(void) {
 }
 
 static void HandleInput(float dt) {
+    if (G.intro < 1) {                     /* the opening flight plays by itself; Space, Enter or a click skips it */
+        G.player.moving = false;
+        if (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) GameEndIntro();
+        if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
+        return;
+    }
     if (confirmRestart) {                  /* the game is paused while the question is up */
         G.player.moving = false;
         if (IsKeyPressed(KEY_Y) || IsKeyPressed(KEY_ENTER)) Restart();
@@ -266,21 +314,34 @@ static void HandleInput(float dt) {
 static void RenderFrame(float dt) {
     Camera3D cam = MakeCamera();
     float t = (float)GetTime();
+    static int wasInside = -1;
+    static float fade = 0;                           /* a short dip to black when going through a door */
+    if (G.inside != wasInside) { wasInside = G.inside; fade = dt < 0 ? 0 : 1; }
+    if (fade > 0) fade -= dt * 2.5f;
     BeginDrawing();
-    ClearBackground(BLACK);
+    ClearBackground((Color){ 22, 18, 26, 255 });
     rlSetClipPlanes(0.5, 4000.0);                    /* the mountains and clouds are far away */
     BeginMode3D(cam);
     rlDisableBackfaceCulling();
-    RenderSky(cam, dt);
-    RenderLit(cam.position, true);
-    RenderWorld(t);
-    RenderBeginLit();
-    RenderProps(t);
-    DrawActors(t);
-    RenderEndLit();
-    RenderTranslucent(t);
+    if (G.inside >= 0) {                             /* indoors: just the room, the player and what lies there */
+        RenderLit(cam.position, false);
+        RenderRoom(G.inside);
+        RenderBeginLit();
+        DrawActors(t);
+        RenderEndLit();
+    } else {
+        RenderSky(cam, dt);
+        RenderLit(cam.position, true);
+        RenderWorld(t);
+        RenderBeginLit();
+        RenderProps(t);
+        DrawActors(t);
+        RenderEndLit();
+        RenderTranslucent(t);
+    }
     EndMode3D();
     rlEnableBackfaceCulling();
+    if (fade > 0) DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), (Color){ 0, 0, 0, (unsigned char)(fminf(fade, 1) * 255) });
     BeginMode2D((Camera2D){ .zoom = UiScale() });
     DrawHud(cam);
     EndMode2D();
@@ -332,7 +393,13 @@ static void ExportAppIcon(const char *path) {
 
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: " __VA_ARGS__); printf("\n"); return 1; } } while (0)
 
+static void GoToItem(int i) {
+    G.inside = G.items[i].where;
+    G.player.x = G.items[i].x; G.player.z = G.items[i].z;
+}
+
 static bool StandNear(float x, float z, float reach) {
+    G.inside = -1;
     for (float r = 2.4f; r < reach - 0.4f; r += 0.4f)
         for (int a = 0; a < 32; a++) {
             float px = x + cosf(a * PI / 16) * r, pz = z + sinf(a * PI / 16) * r;
@@ -380,20 +447,36 @@ static int SelfTest(void) {
         CHECK(!GameBlocked(G.player.x, G.player.z, PLAYER_R), "start position blocked");
         if (seed == 1) {
             Flood();
-            for (int i = 0; i < NUM_SPOTS; i++) {
+            for (int i = 0; i < NUM_OUT_SPOTS; i++) {
                 CHECK(!GameBlocked(SPOTS[i][0], SPOTS[i][1], 1.6f), "hiding spot %d (%g, %g) is inside something", i, SPOTS[i][0], SPOTS[i][1]);
                 CHECK(Reached(SPOTS[i][0], SPOTS[i][1], 2), "hiding spot %d (%g, %g) cannot be walked to", i, SPOTS[i][0], SPOTS[i][1]);
             }
             for (int i = 0; i < NUM_QUESTS; i++)
                 CHECK(Reached(G.npcs[i].x, G.npcs[i].z, NPC_REACH - 2), "%s cannot be walked to", G.npcs[i].name);
+            /* every building: its door can be walked up to, and inside, the object's place and the way out are clear */
+            for (int i = 0; i < NUM_BUILDINGS; i++) {
+                const Building *b = &BUILDINGS[i];
+                CHECK(Reached(b->doorX + sinf(b->face) * 2.2f, b->doorZ + cosf(b->face) * 2.2f, 1.5f), "the door of building %d cannot be walked to", i);
+                G.inside = i;
+                float south = GameRoomSouth(b);
+                bool ok = !GameBlocked(b->spotX, b->spotZ, 1.6f) && !GameBlocked(0, south - 3.8f, PLAYER_R);
+                /* walk in from the door towards the spot in a straight L: along z, then x */
+                for (float z = south - 3.8f; ok && fabsf(z - b->spotZ) > 0.3f; z += z < b->spotZ ? 0.25f : -0.25f) ok = !GameBlocked(0, z, PLAYER_R);
+                for (float x = 0; ok && fabsf(x - b->spotX) > 0.3f; x += x < b->spotX ? 0.25f : -0.25f) ok = !GameBlocked(x, b->spotZ, PLAYER_R);
+                for (float z = south - 3.8f; ok && z < south - PLAYER_R - 0.4f; z += 0.25f) ok = !GameBlocked(0, z, PLAYER_R);
+                G.inside = -1;
+                CHECK(ok, "inside building %d the object's place or the way out is blocked", i);
+            }
         }
         for (int i = 0; i < NUM_QUESTS; i++) {
             for (int j = 0; j < i; j++)
-                CHECK(G.items[i].x != G.items[j].x || G.items[i].z != G.items[j].z, "seed %u: two items share a spot", seed);
-            CHECK(hypotf(G.items[i].x - G.npcs[i].x, G.items[i].z - G.npcs[i].z) >= ITEM_MIN_DIST, "seed %u: item %d too near owner", seed, i);
+                CHECK(G.items[i].x != G.items[j].x || G.items[i].z != G.items[j].z || G.items[i].where != G.items[j].where, "seed %u: two items share a spot", seed);
+            float ix, iz;
+            GameItemPlace(i, &ix, &iz);
+            CHECK(hypotf(ix - G.npcs[i].x, iz - G.npcs[i].z) >= ITEM_MIN_DIST, "seed %u: item %d too near owner", seed, i);
         }
         /* a wrong item is refused and scores nothing */
-        G.player.x = G.items[1].x; G.player.z = G.items[1].z;
+        GoToItem(1);
         GameAction();
         CHECK(G.player.held == 1, "pick up failed");
         CHECK(StandNear(G.npcs[0].x, G.npcs[0].z, NPC_REACH), "cannot stand near npc 0");
@@ -402,16 +485,17 @@ static int SelfTest(void) {
         GameDrop();
         CHECK(G.player.held == -1 && G.items[1].state == ITEM_GROUND, "drop failed");
         /* picking up while carrying swaps: never two items at once */
-        G.player.x = G.items[2].x; G.player.z = G.items[2].z;
+        GoToItem(2);
         GameAction();
         float ox = G.items[3].x, oz = G.items[3].z;
-        G.player.x = ox; G.player.z = oz;
+        int ow = G.items[3].where;
+        GoToItem(3);
         GameAction();
-        CHECK(G.player.held == 3 && G.items[2].state == ITEM_GROUND && G.items[2].x == ox && G.items[2].z == oz, "swap failed");
+        CHECK(G.player.held == 3 && G.items[2].state == ITEM_GROUND && G.items[2].x == ox && G.items[2].z == oz && G.items[2].where == ow, "swap failed");
         GameDrop();
         /* full play-through */
         for (int i = 0; i < NUM_QUESTS; i++) {
-            G.player.x = G.items[i].x; G.player.z = G.items[i].z;
+            GoToItem(i);
             Target t = GameFindTarget();
             CHECK(t.type == TARGET_ITEM && t.index == i, "seed %u: item %d not targetable", seed, i);
             GameAction();
@@ -426,6 +510,28 @@ static int SelfTest(void) {
     }
     printf("selftest OK: 300 shuffles, %d solids, %d trees on the map\n", NUM_SOLIDS, NUM_TREES);
     return 0;
+}
+
+/* The goose's honk, made from scratch: a nasal two-note "ho-onk" built from a few harmonics. */
+static Sound MakeHonk(void) {
+    const int rate = 22050, n = (int)(rate * 0.46f);
+    short *pcm = malloc(sizeof(short) * n);
+    float phase = 0;
+    for (int i = 0; i < n; i++) {
+        float t = (float)i / rate, f, env;
+        if (t < 0.15f) { f = 520 - 260 * t; env = fminf(1, t / 0.012f) * (1 - 0.5f * t / 0.15f); }                /* "ho" */
+        else { float u = (t - 0.15f) / 0.31f; f = 610 - 230 * u; env = fminf(1, (t - 0.15f) / 0.015f) * (1 - u) * (1 - u * 0.3f); }   /* "onk" */
+        phase += 2 * PI * f / rate;
+        static const float H[7] = { 0.45f, 1.0f, 0.85f, 0.55f, 0.3f, 0.2f, 0.12f };
+        float s = 0;
+        for (int k = 0; k < 7; k++) s += H[k] * sinf(phase * (k + 1));
+        s *= 1 + 0.25f * sinf(2 * PI * 55 * t);                                                                  /* a rasp */
+        pcm[i] = (short)(s / 3.6f * env * 30000);
+    }
+    Wave w = { .frameCount = (unsigned)n, .sampleRate = (unsigned)rate, .sampleSize = 16, .channels = 1, .data = pcm };
+    Sound snd = LoadSoundFromWave(w);
+    free(pcm);
+    return snd;
 }
 
 int main(int argc, char **argv) {
@@ -455,6 +561,8 @@ int main(int argc, char **argv) {
         if (argc > 6) camElev = (float)atof(argv[6]);
         if (argc > 7) camDist = (float)atof(argv[7]);
         const char *mode = argc > 8 ? argv[8] : "";
+        if (strncmp(mode, "fly", 3) == 0) G.intro = atoi(mode + 3) / 100.0f;      /* fly40: 40% of the way through the opening flight */
+        if (strncmp(mode, "in", 2) == 0) G.inside = atoi(mode + 2);     /* in3: x and z are then room coordinates of building 3 */
         showMap = strcmp(mode, "map") == 0;
         showList = strcmp(mode, "list") == 0;
         confirmRestart = strcmp(mode, "confirm") == 0;
@@ -470,15 +578,22 @@ int main(int argc, char **argv) {
     }
 
     if (startFull) ToggleBorderlessWindowed();
+    InitAudioDevice();
+    Sound honk = MakeHonk();
+    G.intro = 0;                           /* arrive by goose */
+    PlaySound(honk);
     DisableCursor();
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
         if (dt > 0.05f) dt = 0.05f;
         HandleInput(dt);
         if (!confirmRestart) GameUpdate(dt);
+        if (G.honk) { PlaySound(honk); G.honk = false; }
         RenderFrame(dt);
     }
     for (int i = 0; i < NUM_QUESTS; i++) UnloadRenderTexture(icons[i]);
+    UnloadSound(honk);
+    CloseAudioDevice();
     RenderUnload();
     CloseWindow();
     return 0;

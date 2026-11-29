@@ -58,9 +58,21 @@ Nursery Valley: one continuous 420 x 300 unit map, a 7 x 5 grid of 60-unit scree
 - Around it all: forest slopes rising into snow-capped mountains.
 
 The ground (`WorldH`) rolls gently and is levelled under each building. Plants are
-scattered by a fixed-seed generator, so the valley is identical every time. 27 fixed
-hiding spots; each new game shuffles the 18 items over them, never closer than 40 units
-to the owner. Walls, fences, houses and tree trunks block the way (rounded-box solids);
+scattered by a fixed-seed generator, so the valley is identical every time. 37 fixed
+hiding spots (27 outdoors, one inside each of the 10 buildings); each new game shuffles
+the 18 items over them, never closer than 40 units to the owner.
+
+Buildings (castle, yellow cottage, shed, pumpkin house, schoolhouse, crooked house, shoe
+house, teal cottage, timbered house, thatched cottage) each have a room in a space of its
+own. Their doors swing open as the player approaches; walking into the doorway moves the
+player into the room, where only the room is drawn, seen like a doll's house (walls that
+face away from the camera are left out). Walking back to the room's door leads out.
+
+The game opens with a 17-second flight: the player rides a large goose in from beyond
+the western edge, east across the valley and down to the starting place at the middle of
+the southern edge, by the river (`GameIntroPose`; Space, Enter or a click skips it). The
+same goose, still big enough to ride, then wanders that screen (D5) and honks when
+bumped into. Walls, fences, houses and tree trunks block the way (rounded-box solids);
 the self-test floods the walkable ground to make sure every spot and character can be
 reached through the gates.
 

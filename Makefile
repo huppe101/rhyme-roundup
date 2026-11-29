@@ -4,7 +4,7 @@ SRC     := src/main.c src/game.c src/world.c src/scene.c src/render.c src/draw.c
 
 UNAME := $(shell uname)
 ifeq ($(UNAME),Darwin)
-LIBS := -framework Cocoa -framework IOKit -framework CoreVideo -framework OpenGL
+LIBS := -framework Cocoa -framework IOKit -framework CoreVideo -framework OpenGL -framework CoreAudio -framework AudioToolbox
 else
 LIBS := -lGL -lm -lpthread -ldl -lrt -lX11
 endif

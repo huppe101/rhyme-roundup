@@ -40,7 +40,7 @@ static const char *FS =
     "in vec3 fragPos; in vec3 fragNormal; in vec4 fragColor;\n"
     "uniform vec4 colDiffuse; uniform vec3 viewPos; uniform vec3 emissive; uniform mat4 lightVP; uniform sampler2D shadowMap;\n"
     "uniform float meshMode; uniform float night; uniform float fogOn; uniform float shadowOn;\n"
-    "uniform float cutOn; uniform vec3 cutTo;\n"
+    "uniform float cutOn; uniform vec3 cutTo; uniform float roomMode;\n"
     "out vec4 finalColor;\n"
     "const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
     GLSL_TONE
@@ -62,9 +62,14 @@ static const char *FS =
     "    if (s > 0.0 && s < len - 1.6) {\n"
     "      vec3 q = viewPos + (fragPos - viewPos)*(len/s) - cutTo;\n"
     "      float away = length(vec3(q.x, q.y - clamp(q.y, 0.7, 3.1), q.z));\n"
-    "      float keep = mix(0.14, 1.0, smoothstep(1.2, 2.4, away));\n"
+    "      float keep = smoothstep(3.0, 5.5, away);\n"
+    /* and whatever looms right in front of the camera (a roof or wall it is pressed against) goes too */
+    "      float wide = mix(8.0, 2.0, smoothstep(0.45*len, 0.8*len, s));\n"
+    "      keep = mix(0.14, 1.0, min(keep, smoothstep(wide, wide + 3.0, length(fragPos - viewPos - d*s))));\n"
     "      ivec2 px = ivec2(gl_FragCoord.xy) & 3;\n"
     "      if (keep < (BAYER[px.y*4 + px.x] + 0.5)/16.0) discard; } }\n"
+    /* a room is seen from outside its walls, like a doll's house: whatever faces away is left out */
+    "  if (roomMode > 0.5 && dot(fragNormal, viewPos - fragPos) < 0.0) discard;\n"
     "  vec3 base = fragColor.rgb*lin(colDiffuse.rgb); float alpha = fragColor.a*colDiffuse.a;\n"
     "  vec3 n;\n"
     "  if (meshMode > 0.5) n = normalize(fragNormal);\n"
@@ -117,10 +122,10 @@ static const char *SKY_FS =
     "  finalColor = vec4(tone(c), 1.0); }\n";
 
 static Shader lit, sky;
-static int locCutOn, locCutTo, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
+static int locRoom, locCutOn, locCutTo, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
 static int locSkyNight, locSkyRight, locSkyUp;
 static Material mat, skyMat, starMat;
-static Mesh terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS], dome;
+static Mesh terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS], dome;
 static bool loaded = false, shadowReady = false;
 static unsigned shadowFbo, shadowTex;
 static float nightT = 0;
@@ -138,6 +143,7 @@ void RenderInit(void) {
     locNight = GetShaderLocation(lit, "night");
     locFog = GetShaderLocation(lit, "fogOn");
     locShadowOn = GetShaderLocation(lit, "shadowOn");
+    locRoom = GetShaderLocation(lit, "roomMode");
     locCutOn = GetShaderLocation(lit, "cutOn");
     locCutTo = GetShaderLocation(lit, "cutTo");
     sky = LoadShaderFromMemory(SKY_VS, SKY_FS);
@@ -226,6 +232,7 @@ void RenderLoadScene(void) {
     water = Upload(&SCENE.water);
     stars = Upload(&SCENE.stars);
     for (int i = 0; i < NUM_CLOUDS; i++) cloud[i] = Upload(&SCENE.cloud[i]);
+    for (int i = 0; i < NUM_BUILDINGS; i++) room[i] = Upload(&SCENE.room[i]);
     dome = GenMeshSphere(1.0f, 16, 32);
     BakeShadows();
 }
@@ -234,6 +241,7 @@ void RenderUnload(void) {
     if (loaded) {
         UnloadMesh(terrain); UnloadMesh(scenery); UnloadMesh(grass); UnloadMesh(water); UnloadMesh(stars); UnloadMesh(dome);
         for (int i = 0; i < NUM_CLOUDS; i++) UnloadMesh(cloud[i]);
+        for (int i = 0; i < NUM_BUILDINGS; i++) UnloadMesh(room[i]);
         if (shadowReady) { rlUnloadTexture(shadowTex); rlUnloadFramebuffer(shadowFbo); }
         loaded = shadowReady = false;
     }
@@ -264,6 +272,15 @@ void RenderSky(Camera3D cam, float dt) {
 
 static unsigned char Mix8(int a, int b, float t) { return (unsigned char)(a + (b - a) * t); }
 
+void RenderRoom(int building) {
+    if (!loaded) return;
+    SetF(locMesh, 1);
+    SetF(locRoom, 1);
+    DrawMesh(room[building], mat, MatrixIdentity());
+    SetF(locRoom, 0);
+    SetF(locMesh, 0);
+}
+
 /* the baked valley and the drifting clouds */
 void RenderWorld(float t) {
     if (!loaded) return;
@@ -273,8 +290,12 @@ void RenderWorld(float t) {
     /* scenery that would hide the player is drawn see-through, just where it covers them */
     Vector3 feet = { G.player.x, GroundHeight(G.player.x, G.player.z), G.player.z };
     SetShaderValue(lit, locCutTo, &feet, SHADER_UNIFORM_VEC3);
-    SetF(locCutOn, 1);
+    SetF(locCutOn, G.intro < 1 ? 0 : 1);
+    /* only outer faces are drawn, so a camera that ends up inside a house looks straight out of it,
+       and the see-through window only ever has one wall to open */
+    rlEnableBackfaceCulling();
     DrawMesh(scenery, mat, id);
+    rlDisableBackfaceCulling();
     SetF(locCutOn, 0);
     DrawMesh(grass, mat, id);
     SetF(locFog, 0);
@@ -294,6 +315,23 @@ void RenderWorld(float t) {
 
 /* the few moving parts, drawn with raylib's immediate shapes: two flags and the swing seats */
 void RenderProps(float t) {
+    for (int i = 0; i < NUM_BUILDINGS; i++) {                 /* doors, swung open by however near the player is */
+        const Building *b = &BUILDINGS[i];
+        float swing = G.doorOpen[i] * 105.0f, lw = b->doorW / b->leaves;
+        rlPushMatrix();
+        rlTranslatef(b->doorX, b->doorY, b->doorZ);
+        rlRotatef(b->face * RAD2DEG, 0, 1, 0);
+        for (int leaf = 0; leaf < b->leaves; leaf++) {
+            float s = leaf ? 1.0f : -1.0f;                    /* which side the hinge is on */
+            rlPushMatrix();
+            rlTranslatef(s * b->doorW / 2, 0, 0);
+            rlRotatef(s * swing, 0, 1, 0);
+            DrawCube((Vector3){ -s * lw / 2, b->doorH / 2, 0 }, lw, b->doorH, 0.14f, b->doorCol);
+            DrawSphereEx((Vector3){ -s * (lw - 0.35f), b->doorH * 0.45f, 0.14f }, 0.13f, 6, 8, RGB(0xe0, 0xb4, 0x40));
+            rlPopMatrix();
+        }
+        rlPopMatrix();
+    }
     rlPushMatrix();                                           /* castle flag */
     rlTranslatef((float)CASTLE_X, GroundHeight((float)CASTLE_X, (float)CASTLE_Z) + 40.6f, (float)CASTLE_Z - 8);
     rlRotatef(sinf(t * 2.3f) * 0.35f * RAD2DEG, 0, 1, 0);
