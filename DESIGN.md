@@ -25,44 +25,66 @@ The map, layout, models and name are original; nothing is taken from any existin
 
 ## Characters and what they lost
 
-| # | Character | Item | Place |
+| # | Character | Item | Place (screen) |
 |---|-----------|------|-------|
-| 0 | Old King Cole | bowl | castle (north) |
-| 1 | Queen of Hearts | tart | castle (north) |
-| 2 | Humpty Dumpty | ladder | the long wall (north-east) |
-| 3 | Jack and Jill | pail | the hill with the well (east) |
-| 4 | Old Woman of the Shoe | soup pot | shoe house (south-east) |
-| 5 | Peter | pumpkin | pumpkin house (south) |
-| 6 | Mary | watering can | garden (south) |
-| 7 | Bo Peep | sheep | empty sheep pen (south-west) |
-| 8 | Little Boy Blue | horn | haystack (west) |
-| 9 | Mother Hubbard | bone | cottage (west) |
-| 10 | Miss Muffet | spoon | tuffet under the spider tree |
-| 11 | Jack Horner | pie | corner cottage (north-west) |
-| 12 | The Crooked Man | coin | crooked house |
-| 13 | Jack Be Nimble | candlestick | cottage near the square |
-| 14 | The Fiddling Cat | fiddle | barn |
-| 15 | Tommy Tucker | bread | inn |
-| 16 | Wee Willie Winkie | lantern | clock tower |
-| 17 | Simple Simon | fishing rod | pond (far north-east) |
+| 0 | Old King Cole | bowl | castle gate (D1) |
+| 1 | Queen of Hearts | tart | castle gate (D1) |
+| 2 | Humpty Dumpty | ladder | on the back fence of the pumpkin home (E1) |
+| 3 | Jack and Jill | pail | hilltop well (A1) |
+| 4 | Old Woman of the Shoe | soup pot | shoe house yard (G3) |
+| 5 | Peter | pumpkin | pumpkin house (E2) |
+| 6 | Mary | watering can | flower rows (C5) |
+| 7 | Bo Peep | sheep | open meadow (B4) |
+| 8 | Little Boy Blue | horn | rolling meadow (B1) |
+| 9 | Mother Hubbard | bone | yellow cottage (C2) |
+| 10 | Miss Muffet | spoon | under the big tree (B2) |
+| 11 | Jack Horner | pie | teal cottage (C4) |
+| 12 | The Crooked Man | coin | crooked house gate (A3) |
+| 13 | Jack Be Nimble | candlestick | thatched cottage (D5) |
+| 14 | The Fiddling Cat | fiddle | beside the cow on moon hill (G1) |
+| 15 | Tommy Tucker | bread | timbered house (E4) |
+| 16 | Wee Willie Winkie | lantern | Banbury Cross (D3) |
+| 17 | Simple Simon | fishing rod | river bank (F5) |
 
 ## World
 
-One continuous 132 x 132 unit map (no screen flipping), fountain square in the middle,
-paths radiating out to the places above. 27 fixed hiding spots; each new game shuffles
-the 18 items over them, never closer than 20 units to the owner.
+Nursery Valley: one continuous 420 x 300 unit map, a 7 x 5 grid of 60-unit screens
+(A-G west to east, 1-5 north to south). People are about 3.4 units tall.
+
+- The middle (C1-E4) is a walled estate: the castle at the north end, an avenue south to
+  Banbury Cross on its roundabout, and four fenced homes (yellow cottage, pumpkin house,
+  teal cottage, timbered house), each with its own style of fence and a gate.
+- West: the hilltop well, pine hills, the big forked tree, the crooked house, deep woods.
+- East: the schoolhouse, the shoe house in its brick yard, forest paths.
+- North-east (F1, G1, G2): always night, with stars, a moon and lit windows.
+- South: flower rows, the thatched cottage, an orchard, and the river.
+- Around it all: forest slopes rising into snow-capped mountains.
+
+The ground (`WorldH`) rolls gently and is levelled under each building. Plants are
+scattered by a fixed-seed generator, so the valley is identical every time. 27 fixed
+hiding spots; each new game shuffles the 18 items over them, never closer than 40 units
+to the owner. Walls, fences, houses and tree trunks block the way (rounded-box solids);
+the self-test floods the walkable ground to make sure every spot and character can be
+reached through the gates.
 
 ## Code layout
 
-- `src/game.h`, `src/game.c` — world data, colliders, shuffle, pick-up/deliver logic.
-  No rendering, so it is testable headless (`./rhyme --selftest`).
-- `src/draw.c` — all 3D drawing: items, characters, buildings, terrain.
+- `src/game.h`, `src/game.c` — characters, hiding spots, shuffle, collisions,
+  pick-up/deliver logic.
+- `src/world.c` — the lie of the land: heights, river, footpaths, solids. Pure maths.
+- `src/scene.c` — builds the valley's geometry in memory with a small mesh builder:
+  terrain, buildings, fences, plants, clouds, stars. No GPU calls, so the game logic and
+  the scenery can both run headless (`./rhyme --selftest`, `./rhyme --dump dir`).
+- `src/render.c` — shaders, sky, the one-off sun shadow map, and per-frame drawing,
+  including the few moving parts (flags, swing, clouds, smoke, river).
+- `src/draw.c` — items and characters, drawn in immediate mode.
 - `src/main.c` — window, camera, input, HUD, picture bubbles, map.
 
 ## Art
 
-Everything is built from raylib primitives with a flat-shading shader, so the game has
-no external asset dependencies. Each item has one draw function used for the world
+Everything is built from simple shapes (boxes, cylinders, spheres, one lofted boot), so
+the game has no external asset dependencies. Scenery is smooth-shaded with baked sun
+shadows; characters and items are flat-shaded. Each item has one draw function used for the world
 model, the carried model and the bubble icon (rendered to a texture at start-up).
 Swapping in CC0 model packs (Kenney, Quaternius) later only means replacing those
 draw functions with `DrawModel` calls.

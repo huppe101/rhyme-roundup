@@ -6,11 +6,17 @@
 
 #define NUM_QUESTS    18
 #define NUM_SPOTS     27
-#define MAX_COLLIDERS 400
-#define MAX_TREES     110
-#define WORLD_HALF    66.0f
-#define ITEM_REACH    2.6f
-#define NPC_REACH     4.2f
+
+/* The valley is a 7 x 5 grid of 60-unit "screens" (A-G west to east, 1-5 north to south),
+   centred on the origin. People are about 3.4 units tall. */
+#define CELL          60.0f
+#define WORLD_W       420.0f
+#define WORLD_D       300.0f
+#define ACTOR_SCALE   2.0f          /* characters and items are modelled 1.7 units tall */
+#define PLAYER_R      1.2f
+#define ITEM_REACH    5.2f
+#define NPC_REACH     8.4f
+#define ITEM_MIN_DIST 40.0f         /* a lost item never starts closer than this to its owner */
 
 typedef enum {
     ITEM_BOWL, ITEM_TART, ITEM_LADDER, ITEM_PAIL, ITEM_POT, ITEM_PUMPKIN,
@@ -27,7 +33,7 @@ typedef enum { TARGET_NONE, TARGET_ITEM, TARGET_NPC } TargetType;
 typedef struct {
     const char *name;
     float x, z;
-    float yOff;          /* height above the ground (Humpty sits on the wall) */
+    float yOff;          /* height above the ground (Humpty sits on the fence) */
     Color body, accent;
     Hat hat;
     bool dress;
@@ -40,8 +46,6 @@ typedef struct {
 } Npc;
 
 typedef struct { float x, z; ItemState state; } Item;
-typedef struct { float x, z, r; } Circle;
-typedef struct { float x, z, size; int type; } Tree;
 typedef struct { TargetType type; int index; } Target;
 
 typedef struct {
@@ -59,27 +63,79 @@ typedef struct {
     int score;
     bool won;
     float time;
-    Circle col[MAX_COLLIDERS];
-    int ncol;
-    Tree trees[MAX_TREES];
-    int ntrees;
 } Game;
 
 extern Game G;
 extern const char *ITEM_NAMES[NUM_QUESTS];
 extern const float SPOTS[NUM_SPOTS][2];
-extern const float PATHS[][4];
-extern const int NUM_PATHS;
 
-/* shared place coordinates (x, z) */
-#define HILL_X 48.0f
-#define HILL_Z (-8.0f)
-#define HILL_R 15.0f
-#define HILL_H 5.0f
+/* ---------- world.c: the lie of the land (pure maths, no drawing) ---------- */
 
-/* game.c */
-void   GameInit(unsigned seed);
+/* key sites (x, z) */
+#define WELL_X     (-186.0)
+#define WELL_Z     (-128.0)
+#define CASTLE_X   0.0
+#define CASTLE_Z   (-114.0)
+#define YELLOW_X   (-57.0)
+#define YELLOW_Z   (-70.0)
+#define PUMPKIN_X  57.0
+#define PUMPKIN_Z  (-70.0)
+#define C4_X       (-57.0)
+#define C4_Z       30.0
+#define E4_X       57.0
+#define E4_Z       30.0
+#define SCHOOL_X   120.0
+#define SCHOOL_Z   (-64.0)
+#define CROOKED_X  (-178.0)
+#define CROOKED_Z  (-2.0)
+#define CROSS_X    0.0
+#define CROSS_Z    (-25.0)
+#define SHOE_X     184.0
+#define SHOE_Z     (-2.0)
+#define C5_X       (-60.0)
+#define C5_Z       114.0
+#define D5_X       (-6.0)
+#define D5_Z       114.0
+#define COW_X      182.0
+#define COW_Z      (-126.0)
+#define BIGTREE_X  (-126.0)
+#define BIGTREE_Z  (-64.0)
+#define WATER_Y    (-0.9)
+
+typedef struct { double x, z; } P2;
+typedef struct { double w; int n; P2 p[44]; } WPath;           /* w: half width */
+typedef struct { double x, z, r; } Excl;                       /* ground kept clear of plants */
+typedef struct { float x, z, hw, hd, c, s, r; } Solid;         /* rounded box; a circle has hw = hd = 0 */
+typedef struct { float x, z, size; } TreeDot;
+
+#define MAX_SOLIDS 2400
+#define MAX_TREES  700
+extern WPath   WPATHS[];
+extern int     NUM_WPATHS;
+extern Excl   *EXCL;
+extern int     NUM_EXCL;
+extern Solid   SOLIDS[MAX_SOLIDS];
+extern int     NUM_SOLIDS;
+extern TreeDot TREES[MAX_TREES];                               /* trees inside the map, for the Tab map */
+extern int     NUM_TREES;
+
+void   WorldInit(void);                                        /* idempotent */
+P2     WorldCell(int col, int row, double dx, double dz);      /* centre of a screen plus an offset; row is 1-5 */
+double WorldBaseH(double x, double z);
+double WorldH(double x, double z);
+double WorldRiverZ(double x);
+double WorldPathDist(double x, double z);                      /* distance to the nearest path edge, negative on a path */
+bool   WorldNight(float x, float z);                           /* the three screens where it is always night */
+bool   WorldInside(float x, float z);                          /* where the player may walk */
+void   ExclAdd(double x, double z, double r);
+void   SolidCircle(double x, double z, double r);
+void   SolidBox(double x, double z, double hw, double hd, double rot, double r);
+void   SolidLine(double x1, double z1, double x2, double z2, double r);
+void   TreeAdd(double x, double z, double size);
 float  GroundHeight(float x, float z);
+
+/* ---------- game.c: rules ---------- */
+void   GameInit(unsigned seed);
 void   GameMovePlayer(float dx, float dz);
 Target GameFindTarget(void);
 void   GameAction(void);
@@ -87,9 +143,31 @@ void   GameDrop(void);
 void   GameUpdate(float dt);
 bool   GameBlocked(float x, float z, float radius);
 
-/* draw.c */
+/* ---------- draw.c: characters and items ---------- */
 void DrawItemModel(int id);
-void DrawWorld(float t);
 void DrawActors(float t);
+
+/* ---------- scene.c: builds the valley's geometry in memory (no drawing, so it also runs headless) ---------- */
+typedef struct { float *v, *n; unsigned char *c; int count, cap; } MeshBuf;
+#define NUM_CLOUDS 22
+typedef struct {
+    MeshBuf terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS];
+    float cloudX[NUM_CLOUDS], cloudY[NUM_CLOUDS], cloudZ[NUM_CLOUDS], cloudV[NUM_CLOUDS];
+    Vector3 smoke[3];
+} SceneData;
+extern SceneData SCENE;
+void SceneGenerate(const char *dumpDir);                       /* idempotent; dumpDir (or NULL) gets check files */
+
+/* ---------- render.c: shaders, sky, shadows and the per-frame drawing of the valley ---------- */
+void  RenderInit(void);                                        /* shaders only: enough to draw items for the icons */
+void  RenderLoadScene(void);                                   /* uploads the generated valley and bakes its shadows */
+void  RenderUnload(void);
+void  RenderLit(Vector3 viewPos, bool world);                  /* set up the lit shader; world adds fog, shadows, night */
+void  RenderBeginLit(void);                                    /* immediate-mode drawing goes through the lit shader */
+void  RenderEndLit(void);
+void  RenderSky(Camera3D cam, float dt);                      /* dt < 0 jumps straight to day or night */
+void  RenderWorld(float t);                                   /* baked meshes and clouds */
+void  RenderProps(float t);                                   /* moving parts; call between RenderBeginLit / RenderEndLit */
+void  RenderTranslucent(float t);                             /* smoke and the river, after everything solid */
 
 #endif

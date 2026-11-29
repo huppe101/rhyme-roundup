@@ -1,6 +1,6 @@
 # Rhyme Roundup
 
-![Rhyme Roundup: the village square with the castle behind it](assets/screenshot.png)
+![Rhyme Roundup: the road to Banbury Cross, with the castle behind it](assets/screenshot.png)
 
 Rhyme Roundup is a small, original 3D fetch-quest game for all ages. Eighteen
 nursery-rhyme characters have each lost one thing, and the things are scattered
@@ -18,14 +18,20 @@ all over the land. Walk around, find them, and bring each one back to its owner.
 
 | What | Used for |
 |------|----------|
-| C (C99) | all game code, about 1,500 lines in `src/` |
+| C (C99) | all game code, about 3,300 lines in `src/` |
 | [raylib 5.5](https://www.raylib.com) | window, input, 2D/3D drawing; linked statically |
-| OpenGL 3.3 / GLSL 330 | one small shader for flat shading and distance fog |
+| OpenGL 3.3 / GLSL 330 | a lit shader (sun, sky light, baked sun shadows, haze, filmic tone mapping) and a sky shader |
 | make + clang | build (`make`, `make test`, `make app`) |
 | sips, iconutil, codesign | macOS app bundle and icon (`make app`) |
 
 There are no model, texture or sound files. Every building, character and item
-is assembled in code from raylib's basic shapes, and the item pictures in the
+is assembled in code from basic shapes. The world is Nursery Valley: a 7 x 5
+grid of "screens" (A1 to G5) joined into one walkable valley, with a castle
+and four walled homes in the middle, Banbury Cross at the centre, the shoe
+house in the east, the crooked house in the west, a river along the south and
+three screens in the north-east where it is always night. The valley (ground,
+mountains, river, trees, grass and all buildings) is generated once at
+start-up and baked into a few meshes, and the item pictures in the
 bubbles are rendered from those same models when the game starts. The world,
 characters and name are original to this project.
 
@@ -33,7 +39,7 @@ characters and name are original to this project.
 
     make        # first run clones and builds raylib 5.5 into vendor/
     ./rhyme
-    make test   # headless rules test over 300 shuffles
+    make test   # headless test: rules over 300 shuffles, and that every place can be walked to
 
 ## macOS app
 

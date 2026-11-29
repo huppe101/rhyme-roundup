@@ -1,0 +1,339 @@
+/* Drawing the valley: one lit shader (sun, sky and fill light, baked sun shadows, distance haze,
+   filmic tone mapping), a sky shader (gradient, sun, moon), and the few things that move. */
+#define RAYMATH_STATIC_INLINE
+#include "game.h"
+#include "raymath.h"
+#include "rlgl.h"
+#include <math.h>
+#include <stdlib.h>
+
+#define RGB(r, g, b) ((Color){ r, g, b, 255 })
+#define SHADOW_RES  4096
+#define SHADOW_SLOT 10
+
+/* shared by both fragment shaders: colour space and the ACES filmic curve */
+#define GLSL_TONE \
+    "vec3 lin(vec3 c){ return mix(c*0.0773993808, pow(c*0.9478672986 + 0.0521327014, vec3(2.4)), step(0.04045, c)); }\n" \
+    "vec3 srgb(vec3 c){ return mix(c*12.92, 1.055*pow(c, vec3(0.41666)) - 0.055, step(0.0031308, c)); }\n" \
+    "vec3 fit(vec3 v){ vec3 a = v*(v + 0.0245786) - 0.000090537; vec3 b = v*(0.983729*v + 0.4329510) + 0.238081; return a/b; }\n" \
+    "vec3 tone(vec3 c){\n" \
+    "  c = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777)*(c/0.6);\n" \
+    "  c = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602)*fit(c);\n" \
+    "  return srgb(clamp(c, 0.0, 1.0)); }\n" \
+    "const vec3 SUN = vec3(-0.76846, 0.52057, 0.37183);\n" \
+    "const vec3 MOON = vec3(0.39801, 0.19901, -0.89553);\n"
+
+/* meshMode 1: baked meshes with their own normals. meshMode 0: raylib's immediate shapes, already in
+   world space, flat-shaded from screen-space derivatives. */
+static const char *VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; in vec3 vertexNormal; in vec4 vertexColor;\n"
+    "uniform mat4 mvp; uniform mat4 matModel; uniform float meshMode;\n"
+    "out vec3 fragPos; out vec3 fragNormal; out vec4 fragColor;\n"
+    "vec3 lin(vec3 c){ return mix(c*0.0773993808, pow(c*0.9478672986 + 0.0521327014, vec3(2.4)), step(0.04045, c)); }\n"
+    "void main(){\n"
+    "  fragPos = meshMode > 0.5 ? (matModel*vec4(vertexPosition, 1.0)).xyz : vertexPosition;\n"
+    "  fragNormal = vertexNormal; fragColor = vec4(lin(vertexColor.rgb), vertexColor.a);\n"
+    "  gl_Position = mvp*vec4(vertexPosition, 1.0); }\n";
+static const char *FS =
+    "#version 330\n"
+    "in vec3 fragPos; in vec3 fragNormal; in vec4 fragColor;\n"
+    "uniform vec4 colDiffuse; uniform vec3 viewPos; uniform vec3 emissive; uniform mat4 lightVP; uniform sampler2D shadowMap;\n"
+    "uniform float meshMode; uniform float night; uniform float fogOn; uniform float shadowOn;\n"
+    "uniform float cutOn; uniform vec3 cutTo;\n"
+    "out vec4 finalColor;\n"
+    "const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
+    GLSL_TONE
+    "const vec3 FILL = vec3(0.68399, 0.45599, -0.56999);\n"
+    "float shadow(vec3 p, vec3 n){\n"
+    "  vec4 q = lightVP*vec4(p + n*0.45, 1.0); vec3 s = q.xyz/q.w*0.5 + 0.5;\n"
+    "  if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n"
+    "  vec2 tx = 1.25/vec2(textureSize(shadowMap, 0)); float lit = 0.0;\n"
+    "  for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++)\n"
+    "    lit += step(s.z - 0.0005, texture(shadowMap, s.xy + vec2(i, j)*tx).r);\n"
+    "  return lit/25.0; }\n"
+    "void main(){\n"
+    /* see-through: scenery inside the tube from the eye to the player is thinned out with a dither */
+    "  if (cutOn > 0.5) {\n"
+    "    vec3 ab = cutTo - viewPos; float len = length(ab); vec3 d = ab/len; float s = dot(fragPos - viewPos, d);\n"
+    "    if (s > 0.0 && s < len - 1.5) {\n"
+    "      float keep = mix(0.14, 1.0, smoothstep(3.0, 6.5, length(fragPos - viewPos - d*s)));\n"
+    "      keep = max(keep, smoothstep(len - 4.5, len - 1.5, s));\n"
+    "      ivec2 px = ivec2(gl_FragCoord.xy) & 3;\n"
+    "      if (keep < (BAYER[px.y*4 + px.x] + 0.5)/16.0) discard; } }\n"
+    "  vec3 base = fragColor.rgb*lin(colDiffuse.rgb); float alpha = fragColor.a*colDiffuse.a;\n"
+    "  vec3 n;\n"
+    "  if (meshMode > 0.5) n = normalize(fragNormal);\n"
+    "  else { n = cross(dFdx(fragPos), dFdy(fragPos)); float l = length(n); n = (l > 1e-12) ? n/l : vec3(0.0, 1.0, 0.0);\n"
+    "    if (dot(n, viewPos - fragPos) < 0.0) n = -n; }\n"
+    "  float glass = step(0.97, alpha)*step(alpha, 0.99);\n"          /* window panes carry alpha 250 */
+    "  alpha = mix(alpha, 1.0, glass);\n"
+    "  float day = 1.0 - night, up = n.y*0.5 + 0.5;\n"
+    "  float sh = shadowOn > 0.5 ? shadow(fragPos, n) : 1.0;\n"
+    "  vec3 light = vec3(1.0, 0.791, 0.503)*(1.082*day*sh)*max(dot(n, SUN), 0.0)\n"
+    "             + vec3(0.392, 0.578, 1.0)*(0.175*day)*max(dot(n, FILL), 0.0)\n"
+    "             + vec3(0.231, 0.296, 1.0)*(0.350*night)*max(dot(n, MOON), 0.0)\n"
+    "             + mix(vec3(0.0685, 0.195, 0.0252), vec3(0.716, 0.838, 1.0), up)*(0.2546 - 0.1655*night)\n"
+    "             + vec3(mix(0.20, 0.36, up));\n"
+    "  vec3 c = base*light + emissive + glass*night*vec3(1.5, 0.867, 0.176);\n"
+    "  if (fogOn > 0.5) c = mix(c, mix(vec3(0.479, 0.716, 0.921), vec3(0.0080, 0.0103, 0.0648), night),\n"
+    "                           clamp((length(viewPos - fragPos) - 480.0)/1270.0, 0.0, 1.0));\n"
+    "  finalColor = vec4(tone(c), alpha); }\n";
+
+static const char *SKY_VS =
+    "#version 330\n"
+    "in vec3 vertexPosition; uniform mat4 mvp; out vec3 dir;\n"
+    "void main(){ dir = vertexPosition; gl_Position = mvp*vec4(vertexPosition, 1.0); }\n";
+static const char *SKY_FS =
+    "#version 330\n"
+    "in vec3 dir; uniform float night; uniform vec3 camRight; uniform vec3 camUp; out vec4 finalColor;\n"
+    GLSL_TONE
+    "void main(){\n"
+    "  vec3 v = normalize(dir); float glow = 1.0 - night;\n"
+    "  vec3 top = mix(vec3(0.0284, 0.168, 0.745), vec3(0.00091, 0.00121, 0.0116), night);\n"
+    "  vec3 hor = mix(vec3(0.552, 0.807, 1.0), vec3(0.0116, 0.0152, 0.117), night);\n"
+    "  vec3 c = mix(hor, top, pow(clamp(v.y*1.5, 0.0, 1.0), 0.55));\n"
+    "  float sd = max(dot(v, SUN), 0.0);\n"
+    "  c += glow*(vec3(1.0, 0.82, 0.55)*pow(sd, 8.0)*0.35 + vec3(1.0, 0.9, 0.7)*pow(sd, 64.0)*0.6\n"
+    "           + vec3(1.0, 0.97, 0.85)*smoothstep(0.9985, 0.9992, sd)*3.0);\n"
+    "  c = mix(c, hor*1.08, glow*smoothstep(0.25, 0.0, abs(v.y))*0.25);\n"
+    "  if (sd > 0.5) {\n"                                               /* the sun's soft disc */
+    "    float r = length(v/sd - SUN)*11.54; vec4 s = vec4(0.0);\n"
+    "    if (r < 0.18) s = vec4(mix(vec3(1.0, 0.973, 0.831), vec3(1.0, 0.922, 0.644), r/0.18), 1.0);\n"
+    "    else if (r < 0.24) s = mix(vec4(1.0, 0.922, 0.644, 1.0), vec4(1.0, 0.761, 0.305, 0.55), (r - 0.18)/0.06);\n"
+    "    else if (r < 0.55) s = mix(vec4(1.0, 0.761, 0.305, 0.55), vec4(1.0, 0.644, 0.223, 0.12), (r - 0.24)/0.31);\n"
+    "    else if (r < 1.0) s = mix(vec4(1.0, 0.644, 0.223, 0.12), vec4(1.0, 0.578, 0.188, 0.0), (r - 0.55)/0.45);\n"
+    "    c = mix(c, s.rgb, s.a*glow); }\n"
+    "  float md = dot(v, MOON);\n"
+    "  if (md > 0.5) {\n"                                               /* crescent moon with a faint halo */
+    "    vec3 p = v/md - MOON; vec2 uv = vec2(dot(p, camRight), dot(p, camUp))*13.64; float r = length(uv);\n"
+    "    if (r < 1.0 && length(uv - vec2(0.234, 0.172)) > 0.453) {\n"
+    "      if (r < 0.484) c = mix(c, vec3(1.0, 0.965, 0.686), night);\n"
+    "      else c = mix(c, vec3(1.0, 0.956, 0.644), 0.35*(1.0 - (r - 0.469)/0.531)*night); } }\n"
+    "  finalColor = vec4(tone(c), 1.0); }\n";
+
+static Shader lit, sky;
+static int locCutOn, locCutTo, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
+static int locSkyNight, locSkyRight, locSkyUp;
+static Material mat, skyMat, starMat;
+static Mesh terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS], dome;
+static bool loaded = false, shadowReady = false;
+static unsigned shadowFbo, shadowTex;
+static float nightT = 0;
+
+static void SetF(int loc, float v) { SetShaderValue(lit, loc, &v, SHADER_UNIFORM_FLOAT); }
+static void SetEmissive(float r, float g, float b) { float v[3] = { r, g, b }; SetShaderValue(lit, locEmissive, v, SHADER_UNIFORM_VEC3); }
+
+void RenderInit(void) {
+    lit = LoadShaderFromMemory(VS, FS);
+    locView = GetShaderLocation(lit, "viewPos");
+    locEmissive = GetShaderLocation(lit, "emissive");
+    locLightVP = GetShaderLocation(lit, "lightVP");
+    locShadowMap = GetShaderLocation(lit, "shadowMap");
+    locMesh = GetShaderLocation(lit, "meshMode");
+    locNight = GetShaderLocation(lit, "night");
+    locFog = GetShaderLocation(lit, "fogOn");
+    locShadowOn = GetShaderLocation(lit, "shadowOn");
+    locCutOn = GetShaderLocation(lit, "cutOn");
+    locCutTo = GetShaderLocation(lit, "cutTo");
+    sky = LoadShaderFromMemory(SKY_VS, SKY_FS);
+    locSkyNight = GetShaderLocation(sky, "night");
+    locSkyRight = GetShaderLocation(sky, "camRight");
+    locSkyUp = GetShaderLocation(sky, "camUp");
+    mat = LoadMaterialDefault();
+    mat.shader = lit;
+    skyMat = LoadMaterialDefault();
+    skyMat.shader = sky;
+    starMat = LoadMaterialDefault();
+}
+
+void RenderLit(Vector3 viewPos, bool world) {
+    SetShaderValue(lit, locView, &viewPos, SHADER_UNIFORM_VEC3);
+    SetF(locNight, world ? nightT : 0);
+    SetF(locFog, world ? 1 : 0);
+    SetF(locShadowOn, world && shadowReady ? 1 : 0);
+    SetF(locMesh, 0);
+    SetEmissive(0, 0, 0);
+    if (shadowReady) {
+        int slot = SHADOW_SLOT;
+        rlEnableShader(lit.id);
+        rlActiveTextureSlot(SHADOW_SLOT);
+        rlEnableTexture(shadowTex);
+        rlSetUniform(locShadowMap, &slot, SHADER_UNIFORM_INT, 1);
+        rlActiveTextureSlot(0);
+    }
+}
+void RenderBeginLit(void) { BeginShaderMode(lit); }
+void RenderEndLit(void) { EndShaderMode(); }
+
+static Mesh Upload(MeshBuf *b) {
+    Mesh m = { 0 };
+    m.vertexCount = b->count;
+    m.triangleCount = b->count / 3;
+    m.vertices = b->v; m.normals = b->n; m.colors = b->c;
+    UploadMesh(&m, false);
+    free(b->v); free(b->n); free(b->c);                       /* the GPU has it now */
+    m.vertices = NULL; m.normals = NULL; m.colors = NULL;
+    b->v = b->n = NULL; b->c = NULL; b->count = b->cap = 0;
+    return m;
+}
+
+/* nothing that casts a shadow ever moves, so the sun's shadow map is rendered once */
+static void BakeShadows(void) {
+    shadowFbo = rlLoadFramebuffer();
+    rlEnableFramebuffer(shadowFbo);
+    shadowTex = rlLoadTextureDepth(SHADOW_RES, SHADOW_RES, false);
+    rlFramebufferAttach(shadowFbo, shadowTex, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+    bool ok = rlFramebufferComplete(shadowFbo);
+    rlDisableFramebuffer();
+    if (!ok) { TraceLog(LOG_WARNING, "RENDER: no shadow map, drawing without shadows"); return; }
+    RenderTexture2D rt = { 0 };
+    rt.id = shadowFbo;
+    rt.texture.width = rt.depth.width = SHADOW_RES;
+    rt.texture.height = rt.depth.height = SHADOW_RES;
+    rt.depth.id = shadowTex;
+    Camera3D sun = { { -0.76846f * 500, 0.52057f * 500, 0.37183f * 500 }, { 0, 0, 0 }, { 0, 1, 0 }, 680.0f, CAMERA_ORTHOGRAPHIC };
+    rlSetClipPlanes(10, 1300);
+    BeginTextureMode(rt);
+    ClearBackground(WHITE);
+    BeginMode3D(sun);
+    Matrix lightVP = MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection());
+    rlDisableBackfaceCulling();
+    RenderLit(sun.position, false);
+    SetF(locMesh, 1);
+    DrawMesh(terrain, mat, MatrixIdentity());
+    DrawMesh(scenery, mat, MatrixIdentity());
+    SetF(locMesh, 0);
+    EndMode3D();
+    EndTextureMode();
+    rlEnableBackfaceCulling();
+    SetShaderValueMatrix(lit, locLightVP, lightVP);
+    shadowReady = true;
+}
+
+void RenderLoadScene(void) {
+    if (loaded) return;
+    loaded = true;
+    SceneGenerate(NULL);
+    TraceLog(LOG_INFO, "RENDER: terrain %d, scenery %d, grass %d triangles", SCENE.terrain.count / 3, SCENE.scenery.count / 3, SCENE.grass.count / 3);
+    terrain = Upload(&SCENE.terrain);
+    scenery = Upload(&SCENE.scenery);
+    grass = Upload(&SCENE.grass);
+    water = Upload(&SCENE.water);
+    stars = Upload(&SCENE.stars);
+    for (int i = 0; i < NUM_CLOUDS; i++) cloud[i] = Upload(&SCENE.cloud[i]);
+    dome = GenMeshSphere(1.0f, 16, 32);
+    BakeShadows();
+}
+
+void RenderUnload(void) {
+    if (loaded) {
+        UnloadMesh(terrain); UnloadMesh(scenery); UnloadMesh(grass); UnloadMesh(water); UnloadMesh(stars); UnloadMesh(dome);
+        for (int i = 0; i < NUM_CLOUDS; i++) UnloadMesh(cloud[i]);
+        if (shadowReady) { rlUnloadTexture(shadowTex); rlUnloadFramebuffer(shadowFbo); }
+        loaded = shadowReady = false;
+    }
+    UnloadShader(lit);
+    UnloadShader(sky);
+}
+
+/* Sky dome, sun, moon and stars, centred on the camera. Night falls as the player walks into the
+   three night screens in the north-east and lifts again on the way out. */
+void RenderSky(Camera3D cam, float dt) {
+    float target = WorldNight(G.player.x, G.player.z) ? 1.0f : 0.0f;
+    nightT += (target - nightT) * fminf(1.0f, dt * 2.2f);
+    if (dt < 0) nightT = target;                              /* still pictures skip the fade */
+    Vector3 f = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    Vector3 right = Vector3Normalize(Vector3CrossProduct(f, cam.up)), up = Vector3CrossProduct(right, f);
+    SetShaderValue(sky, locSkyNight, &nightT, SHADER_UNIFORM_FLOAT);
+    SetShaderValue(sky, locSkyRight, &right, SHADER_UNIFORM_VEC3);
+    SetShaderValue(sky, locSkyUp, &up, SHADER_UNIFORM_VEC3);
+    Matrix here = MatrixTranslate(cam.position.x, cam.position.y, cam.position.z);
+    rlDisableDepthMask();
+    DrawMesh(dome, skyMat, MatrixMultiply(MatrixScale(3000, 3000, 3000), here));
+    if (nightT > 0.01f) {
+        starMat.maps[MATERIAL_MAP_DIFFUSE].color = (Color){ 255, 255, 255, (unsigned char)(nightT * 255) };
+        DrawMesh(stars, starMat, here);
+    }
+    rlEnableDepthMask();
+}
+
+static unsigned char Mix8(int a, int b, float t) { return (unsigned char)(a + (b - a) * t); }
+
+/* the baked valley and the drifting clouds */
+void RenderWorld(float t) {
+    if (!loaded) return;
+    Matrix id = MatrixIdentity();
+    SetF(locMesh, 1);
+    DrawMesh(terrain, mat, id);
+    /* whatever stands between the camera and the player is drawn see-through */
+    Vector3 chest = { G.player.x, GroundHeight(G.player.x, G.player.z) + 1.1f * ACTOR_SCALE, G.player.z };
+    SetShaderValue(lit, locCutTo, &chest, SHADER_UNIFORM_VEC3);
+    SetF(locCutOn, 1);
+    DrawMesh(scenery, mat, id);
+    DrawMesh(grass, mat, id);
+    SetF(locCutOn, 0);
+    SetF(locFog, 0);
+    SetF(locShadowOn, 0);
+    SetEmissive(0.479f * 0.32f * (1 - nightT), 0.578f * 0.32f * (1 - nightT), 0.807f * 0.32f * (1 - nightT));
+    mat.maps[MATERIAL_MAP_DIFFUSE].color = (Color){ Mix8(255, 0x3a, nightT), Mix8(255, 0x42, nightT), Mix8(255, 0x70, nightT), 255 };
+    for (int i = 0; i < NUM_CLOUDS; i++) {
+        float x = fmodf(SCENE.cloudX[i] + SCENE.cloudV[i] * t + 1250.0f, 2500.0f) - 1250.0f;
+        DrawMesh(cloud[i], mat, MatrixTranslate(x, SCENE.cloudY[i], SCENE.cloudZ[i]));
+    }
+    mat.maps[MATERIAL_MAP_DIFFUSE].color = WHITE;
+    SetEmissive(0, 0, 0);
+    SetF(locFog, 1);
+    SetF(locShadowOn, shadowReady ? 1 : 0);
+    SetF(locMesh, 0);
+}
+
+/* the few moving parts, drawn with raylib's immediate shapes: two flags and the swing seats */
+void RenderProps(float t) {
+    rlPushMatrix();                                           /* castle flag */
+    rlTranslatef((float)CASTLE_X, GroundHeight((float)CASTLE_X, (float)CASTLE_Z) + 40.6f, (float)CASTLE_Z - 8);
+    rlRotatef(sinf(t * 2.3f) * 0.35f * RAD2DEG, 0, 1, 0);
+    DrawCube((Vector3){ 1.3f, 0, 0 }, 2.6f, 1.4f, 0.1f, RGB(0xc0, 0x20, 0x20));
+    rlPopMatrix();
+    rlPushMatrix();                                           /* school flag */
+    rlTranslatef((float)SCHOOL_X - 11, GroundHeight((float)SCHOOL_X, (float)SCHOOL_Z) + 15, (float)SCHOOL_Z + 7);
+    rlRotatef(sinf(t * 2 + 1) * 0.4f * RAD2DEG, 0, 1, 0);
+    DrawCube((Vector3){ 1.6f, 0, 0 }, 3.2f, 1.9f, 0.1f, RGB(0xd0, 0x20, 0x20));
+    DrawCube((Vector3){ 0.8f, 0.4f, 0.03f }, 1.3f, 0.9f, 0.12f, RGB(0x28, 0x30, 0xc0));
+    rlPopMatrix();
+    float sx = (float)SHOE_X - 27, sz = (float)SHOE_Z + 9;    /* the swing in the shoe yard */
+    for (int s = -1; s <= 1; s += 2) {
+        rlPushMatrix();
+        rlTranslatef(sx, GroundHeight(sx, sz), sz);
+        rlRotatef(0.15f * RAD2DEG, 0, 1, 0);
+        rlTranslatef(s * 1.3f, 5, 0);
+        rlRotatef(sinf(t * 1.7f + s * 1.2f) * 0.38f * RAD2DEG, 1, 0, 0);
+        DrawCylinder((Vector3){ -0.5f, -3.6f, 0 }, 0.04f, 0.04f, 3.6f, 6, RGB(0x55, 0x55, 0x55));
+        DrawCylinder((Vector3){ 0.5f, -3.6f, 0 }, 0.04f, 0.04f, 3.6f, 6, RGB(0x55, 0x55, 0x55));
+        DrawCube((Vector3){ 0, -3.6f, 0 }, 1.3f, 0.18f, 0.6f, s < 0 ? RGB(0x28, 0x30, 0xc0) : RGB(0xfc, 0xd0, 0x30));
+        rlPopMatrix();
+    }
+}
+
+/* see-through things go last: chimney smoke, then the river */
+void RenderTranslucent(float t) {
+    if (!loaded) return;
+    BeginShaderMode(lit);
+    for (int s = 0; s < 3; s++)
+        for (int k = 0; k < 9; k++) {
+            float ph = k / 9.0f + s * 0.13f, l = fmodf(t * 0.16f + ph, 1.0f), r = 0.5f + l * 2.2f;
+            float a = 0.55f * (1 - l) * fminf(1, l * 6);
+            rlPushMatrix();
+            rlTranslatef(SCENE.smoke[s].x + l * 3.5f + sinf(t + ph * 9) * 0.3f, SCENE.smoke[s].y + l * 11, SCENE.smoke[s].z + l * 1.5f);
+            rlScalef(r, r, r);
+            DrawSphereEx((Vector3){ 0, 0, 0 }, 1.0f, 7, 12, (Color){ 0xf2, 0xf2, 0xf4, (unsigned char)(a * 255) });
+            rlPopMatrix();
+        }
+    EndShaderMode();
+    float glow = 0.35f + 0.12f * sinf(t * 2.0f);
+    SetF(locMesh, 1);
+    SetEmissive(0.003f * glow + 0.02f, 0.023f * glow + 0.05f, 0.117f * glow + 0.09f);
+    DrawMesh(water, mat, MatrixIdentity());
+    SetEmissive(0, 0, 0);
+    SetF(locMesh, 0);
+}
