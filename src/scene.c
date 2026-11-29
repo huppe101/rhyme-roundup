@@ -489,23 +489,28 @@ static void SideGateHome(double cx, double z1, double z2, double gz, int st) {
 
 static bool InMap(double x, double z) { return fabs(x) < W / 2 && fabs(z) < D / 2; }
 
+#define TREE_TALL 1.3                     /* trees are stretched upwards by this much; their footprint is unchanged */
+
 static void Pine(double x, double z, double s) {
     static const double T[4][3] = { { 3, 2.9, 3.6 }, { 4.9, 2.35, 3.2 }, { 6.6, 1.8, 2.8 }, { 8.1, 1.2, 2.3 } };
     double y = H(x, z);
     Hex g = Jit(0x23803a, .05);
     double r = R(0, 3);
-    AddI(K_CYL, x, y + 1.1 * s, z, .42 * s, 2.2 * s, .42 * s, 0, 0x6b4423, 0, 0);
+    const double v = s * TREE_TALL;
+    AddI(K_CYL, x, y + 1.1 * v, z, .42 * s, 2.2 * v, .42 * s, 0, 0x6b4423, 0, 0);
     for (int i = 0; i < 4; i++) {
         r += 1.3;
         Hex c = Jit(g, .03);
-        AddI(K_CONE, x, y + T[i][0] * s, z, T[i][1] * s, T[i][2] * s, T[i][1] * s, r, c, 0, 0);
+        AddI(K_CONE, x, y + T[i][0] * v, z, T[i][1] * s, T[i][2] * v, T[i][1] * s, r, c, 0, 0);
     }
-    AddI(K_SPH, x, y + 9.3 * s, z, .3 * s, .4 * s, .3 * s, 0, 0x2f9a40, 0, 0);
+    AddI(K_SPH, x, y + 9.3 * v, z, .3 * s, .4 * v, .3 * s, 0, 0x2f9a40, 0, 0);
     if (InMap(x, z)) { SolidCircle(x, z, .6 * s); TreeAdd(x, z, s); }
 }
 static void Round(double x, double z, double s, Hex col) {
+    const double v = s * TREE_TALL, lift = 3.4 * (v - s);     /* a longer trunk carries the same crown higher */
     double y = H(x, z);
-    AddI(K_CYL, x, y + 1.7 * s, z, .42 * s, 3.4 * s, .42 * s, 0, 0x7a4a26, 0, 0);
+    AddI(K_CYL, x, y + 1.7 * v, z, .42 * s, 3.4 * v, .42 * s, 0, 0x7a4a26, 0, 0);
+    y += lift;
     double ry = R(0, 3);
     Hex c = Jit(col, .05);
     AddI(K_ICO, x, y + 4.9 * s, z, 2.7 * s, 2.35 * s, 2.7 * s, ry, c, 0, 0);

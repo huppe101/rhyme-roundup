@@ -8,18 +8,15 @@ The map, layout, models and name are original; nothing is taken from any existin
 
 ## Rules
 
-- Two control modes, toggled with M. Simple is the default.
-  - Simple: arrow keys or WASD only. Left / right turn the player, up / down walk forward /
-    back, and the camera stays behind the player's back. Coming within reach of
-    an item or character triggers the action once; step away and return to repeat.
-  - Advanced: arrow keys or WASD move relative to the camera, mouse looks, scroll zooms,
-    left click is the action button.
-- Hold Shift to run.
-- The action:
+- Arrow keys or WASD. Left / right turn the player, up / down walk forward /
+  back, and the camera stays behind the player's back. Hold Shift to run.
+- While the player stands still the mouse looks around; moving swings the view back.
+- Coming within reach of an item or character triggers the action once; step away and
+  return to repeat:
   - near a lost item: pick it up (swaps with whatever you carry — one item at a time);
   - near a character: they show a picture bubble of what they want; if you carry
     it, they take it and you score 1.
-- Q (or right click in advanced mode) drops the carried item. Tab shows the map, I the item checklist.
+- Q drops the carried item. Tab shows the map, I the item checklist.
 - 18 deliveries ends the game. R restarts with a new shuffle.
 - No music or rhyme text; characters communicate with pictures only.
 

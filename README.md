@@ -57,9 +57,7 @@ rendered by `./rhyme --icon`), which is converted to `AppIcon.icns`.
 
 ## Controls
 
-The game starts in **simple** mode. Press **M** to switch between the two.
-
-**Simple (default, keyboard only)** — the camera stays behind you and turns with you.
+The camera stays behind you and turns with you. While you stand still, the mouse looks around.
 
 | Input | Action |
 |-------|--------|
@@ -67,32 +65,18 @@ The game starts in **simple** mode. Press **M** to switch between the two.
 | Left / Right (or A / D) | turn (the view turns with you) |
 | Walk up to an item | pick it up, or swap it for the one you carry |
 | Walk up to a character | they show what they want, and take it if you carry it |
+| Mouse (standing still) | look around; the view swings back behind you when you move |
 | Shift | run |
 | Q | drop the carried item |
-
-Things happen once per approach: to swap back or ask again, step away and walk up again.
-
-**Advanced** — mouse look, and you click to act.
-
-| Input | Action |
-|-------|--------|
-| Arrow keys or W A S D | move (relative to the camera) |
-| Mouse | look around, wheel zooms |
-| Shift | run |
-| Left click (or E / Space) | pick up / swap item, talk to or give to a character |
-| Right click or Q | drop the carried item |
-
-**Both modes**
-
-| Input | Action |
-|-------|--------|
-| M | switch between simple and advanced controls |
 | Tab | map with names and your position |
-| F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
 | I | item checklist |
+| F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
 | R | restart with a new shuffle (asks first: Y / Enter to confirm, N to cancel) |
 
-Talk to a character empty-handed and a picture bubble shows what they want.
+Things happen once per approach: to swap back or ask again, step away and walk up again.
+Esc does nothing; close the window to quit.
+
+Walk up to a character empty-handed and a picture bubble shows what they want.
 Bring the right thing to score. 18 of 18 ends the game.
 
 See DESIGN.md for the character/item table and code layout.

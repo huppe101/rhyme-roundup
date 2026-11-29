@@ -53,12 +53,16 @@ static const char *FS =
     "    lit += step(s.z - 0.0005, texture(shadowMap, s.xy + vec2(i, j)*tx).r);\n"
     "  return lit/25.0; }\n"
     "void main(){\n"
-    /* see-through: scenery inside the tube from the eye to the player is thinned out with a dither */
+    /* see-through: only where a fragment actually covers the player on screen. The ray from the eye
+       through the fragment is carried on to the player's depth and measured against a capsule the
+       size of the player (cutTo is the feet); what would hide it is thinned out with a dither. */
     "  if (cutOn > 0.5) {\n"
-    "    vec3 ab = cutTo - viewPos; float len = length(ab); vec3 d = ab/len; float s = dot(fragPos - viewPos, d);\n"
-    "    if (s > 0.0 && s < len - 1.5) {\n"
-    "      float keep = mix(0.14, 1.0, smoothstep(3.0, 6.5, length(fragPos - viewPos - d*s)));\n"
-    "      keep = max(keep, smoothstep(len - 4.5, len - 1.5, s));\n"
+    "    vec3 mid = cutTo + vec3(0.0, 1.8, 0.0); vec3 ab = mid - viewPos; float len = length(ab); vec3 d = ab/len;\n"
+    "    float s = dot(fragPos - viewPos, d);\n"
+    "    if (s > 0.0 && s < len - 1.6) {\n"
+    "      vec3 q = viewPos + (fragPos - viewPos)*(len/s) - cutTo;\n"
+    "      float away = length(vec3(q.x, q.y - clamp(q.y, 0.7, 3.1), q.z));\n"
+    "      float keep = mix(0.14, 1.0, smoothstep(1.2, 2.4, away));\n"
     "      ivec2 px = ivec2(gl_FragCoord.xy) & 3;\n"
     "      if (keep < (BAYER[px.y*4 + px.x] + 0.5)/16.0) discard; } }\n"
     "  vec3 base = fragColor.rgb*lin(colDiffuse.rgb); float alpha = fragColor.a*colDiffuse.a;\n"
@@ -266,13 +270,13 @@ void RenderWorld(float t) {
     Matrix id = MatrixIdentity();
     SetF(locMesh, 1);
     DrawMesh(terrain, mat, id);
-    /* whatever stands between the camera and the player is drawn see-through */
-    Vector3 chest = { G.player.x, GroundHeight(G.player.x, G.player.z) + 1.1f * ACTOR_SCALE, G.player.z };
-    SetShaderValue(lit, locCutTo, &chest, SHADER_UNIFORM_VEC3);
+    /* scenery that would hide the player is drawn see-through, just where it covers them */
+    Vector3 feet = { G.player.x, GroundHeight(G.player.x, G.player.z), G.player.z };
+    SetShaderValue(lit, locCutTo, &feet, SHADER_UNIFORM_VEC3);
     SetF(locCutOn, 1);
     DrawMesh(scenery, mat, id);
-    DrawMesh(grass, mat, id);
     SetF(locCutOn, 0);
+    DrawMesh(grass, mat, id);
     SetF(locFog, 0);
     SetF(locShadowOn, 0);
     SetEmissive(0.479f * 0.32f * (1 - nightT), 0.578f * 0.32f * (1 - nightT), 0.807f * 0.32f * (1 - nightT));
