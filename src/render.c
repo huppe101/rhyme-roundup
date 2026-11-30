@@ -29,20 +29,34 @@
    recorded into a mesh (see RenderBakeBegin): placed by matModel, shaded like mode 0. */
 static const char *VS =
     "#version 330\n"
-    "in vec3 vertexPosition; in vec3 vertexNormal; in vec4 vertexColor;\n"
-    "uniform mat4 mvp; uniform mat4 matModel; uniform float meshMode;\n"
-    "out vec3 fragPos; out vec3 fragNormal; out vec4 fragColor;\n"
+    "in vec3 vertexPosition; in vec3 vertexNormal; in vec4 vertexColor; in vec2 vertexTexCoord;\n"
+    "uniform mat4 mvp; uniform mat4 matModel; uniform float meshMode; uniform vec3 silhouette;\n"
+    "uniform vec2 fades[8]; uniform float fadePass;\n"
+    "out vec3 fragPos; out vec3 fragNormal; out vec4 fragColor; out float fragFade;\n"
     "vec3 lin(vec3 c){ return mix(c*0.0773993808, pow(c*0.9478672986 + 0.0521327014, vec3(2.4)), step(0.04045, c)); }\n"
     "void main(){\n"
     "  fragPos = meshMode > 0.5 ? (matModel*vec4(vertexPosition, 1.0)).xyz : vertexPosition;\n"
     "  fragNormal = meshMode > 1.5 ? mat3(matModel)*vertexNormal : vertexNormal; fragColor = vec4(lin(vertexColor.rgb), vertexColor.a);\n"
-    "  gl_Position = mvp*vec4(vertexPosition, 1.0); }\n";
+    "  gl_Position = mvp*vec4(vertexPosition, 1.0);\n"
+    /* Objects that hide the player fade as a whole. Scenery vertices carry their object's number
+       (vertexTexCoord.x); fades lists the objects fading now (number, opacity). The scenery is drawn
+       in two passes: fadePass 1 leaves those objects out, fadePass 2 draws only them, blended. A
+       triangle in the wrong pass is thrown off the screen here. */
+    "  fragFade = 1.0;\n"
+    "  if (fadePass > 0.5) {\n"
+    "    for (int i = 0; i < 8; i++) if (abs(vertexTexCoord.x - fades[i].x) < 0.5) fragFade = fades[i].y;\n"
+    "    if ((fragFade < 0.999) != (fadePass > 1.5)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }\n"
+    /* the outline pass (RenderSilhouette): the same place on screen, but a little nearer the eye, so
+       that only what stands well in front of the player, not the grass at their feet, counts as
+       hiding them */
+    "  if (silhouette.x > 0.5) { float w = max(gl_Position.w - 1.6, 0.6);\n"
+    "    gl_Position = vec4(gl_Position.xy*(w/gl_Position.w), silhouette.y*w + silhouette.z, w); } }\n";
 static const char *FS =
     "#version 330\n"
-    "in vec3 fragPos; in vec3 fragNormal; in vec4 fragColor;\n"
+    "in vec3 fragPos; in vec3 fragNormal; in vec4 fragColor; in float fragFade;\n"
     "uniform vec4 colDiffuse; uniform vec3 viewPos; uniform vec3 emissive; uniform mat4 lightVP; uniform sampler2D shadowMap;\n"
     "uniform float meshMode; uniform float night; uniform float fogOn; uniform float shadowOn;\n"
-    "uniform float cutOn; uniform vec3 cutTo; uniform float roomMode;\n"
+    "uniform float roomMode; uniform vec3 silhouette;\n"
     "out vec4 finalColor;\n"
     GLSL_TONE
     "const vec3 FILL = vec3(0.68399, 0.45599, -0.56999);\n"
@@ -54,23 +68,11 @@ static const char *FS =
     "    lit += step(s.z - 0.0005, texture(shadowMap, s.xy + vec2(i, j)*tx).r);\n"
     "  return lit/25.0; }\n"
     "void main(){\n"
-    /* see-through: only where a fragment actually covers the player on screen. The ray from the eye
-       through the fragment is carried on to the player's depth and measured against a capsule the
-       size of the player (cutTo is the feet); whatever looms right in front of the camera (a roof or
-       wall it is pressed against) counts too. Scenery is drawn twice: with cutOn 1 everything but
-       that window, solid; with cutOn 2, after the player, only the window, blended over them. */
-    "  float window = 1.0;\n"
-    "  if (cutOn > 0.5) {\n"
-    "    float keep = 1.0;\n"
-    "    vec3 mid = cutTo + vec3(0.0, 1.8, 0.0); vec3 ab = mid - viewPos; float len = length(ab); vec3 d = ab/len;\n"
-    "    float s = dot(fragPos - viewPos, d);\n"
-    "    if (s > 0.0 && s < len - 1.6) {\n"
-    "      vec3 q = viewPos + (fragPos - viewPos)*(len/s) - cutTo;\n"
-    "      float away = length(vec3(q.x, q.y - clamp(q.y, 0.7, 3.1), q.z));\n"
-    "      float wide = mix(8.0, 2.0, smoothstep(0.45*len, 0.8*len, s));\n"
-    "      keep = min(smoothstep(3.0, 5.5, away), smoothstep(wide, wide + 3.0, length(fragPos - viewPos - d*s))); }\n"
-    "    if ((keep < 0.999) != (cutOn > 1.5)) discard;\n"
-    "    window = mix(0.10, 1.0, keep); }\n"
+    /* the player is never cut out of the scenery: where it hides them, their outline is drawn over
+       it instead, a flat, half-dotted colour */
+    "  if (silhouette.x > 0.5) {\n"
+    "    ivec2 sp = ivec2(gl_FragCoord.xy); if (((sp.x + sp.y) & 1) == 0) discard;\n"
+    "    finalColor = vec4(1.0, 0.93, 0.62, 1.0); return; }\n"
     /* a room is seen from outside its walls, like a doll's house: whatever faces away is left out */
     "  if (roomMode > 0.5 && dot(fragNormal, viewPos - fragPos) < 0.0) discard;\n"
     "  vec3 base = fragColor.rgb*lin(colDiffuse.rgb); float alpha = fragColor.a*colDiffuse.a;\n"
@@ -90,7 +92,7 @@ static const char *FS =
     "  vec3 c = base*light + emissive + glass*night*vec3(1.5, 0.867, 0.176);\n"
     "  if (fogOn > 0.5) c = mix(c, mix(vec3(0.479, 0.716, 0.921), vec3(0.0080, 0.0103, 0.0648), night),\n"
     "                           clamp((length(viewPos - fragPos) - 480.0)/1270.0, 0.0, 1.0));\n"
-    "  finalColor = vec4(tone(c), alpha*window); }\n";
+    "  finalColor = vec4(tone(c), alpha*fragFade); }\n";
 
 static const char *SKY_VS =
     "#version 330\n"
@@ -125,8 +127,8 @@ static const char *SKY_FS =
     "  finalColor = vec4(tone(c), 1.0); }\n";
 
 static Shader lit, sky;
-static Vector3 cutEye, cutFeet;                     /* the line of sight to the player, for the see-through window */
-static int locRoom, locCutOn, locCutTo, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
+static bool silhouetteOn;
+static int locRoom, locSil, locFades, locFadePass, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
 static int locSkyNight, locSkyRight, locSkyUp;
 static Material mat, skyMat, starMat;
 static Mesh water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS], dome;
@@ -148,8 +150,9 @@ void RenderInit(void) {
     locFog = GetShaderLocation(lit, "fogOn");
     locShadowOn = GetShaderLocation(lit, "shadowOn");
     locRoom = GetShaderLocation(lit, "roomMode");
-    locCutOn = GetShaderLocation(lit, "cutOn");
-    locCutTo = GetShaderLocation(lit, "cutTo");
+    locSil = GetShaderLocation(lit, "silhouette");
+    locFades = GetShaderLocation(lit, "fades");
+    locFadePass = GetShaderLocation(lit, "fadePass");
     sky = LoadShaderFromMemory(SKY_VS, SKY_FS);
     locSkyNight = GetShaderLocation(sky, "night");
     locSkyRight = GetShaderLocation(sky, "camRight");
@@ -162,7 +165,6 @@ void RenderInit(void) {
 }
 
 void RenderLit(Vector3 viewPos, bool world) {
-    cutEye = viewPos;
     SetShaderValue(lit, locView, &viewPos, SHADER_UNIFORM_VEC3);
     SetF(locNight, world ? nightT : 0);
     SetF(locFog, world ? 1 : 0);
@@ -187,9 +189,9 @@ static Mesh Upload(MeshBuf *b) {
     m.triangleCount = b->count / 3;
     m.vertices = b->v; m.normals = b->n; m.colors = b->c;
     UploadMesh(&m, false);
-    free(b->v); free(b->n); free(b->c);                       /* the GPU has it now */
+    free(b->v); free(b->n); free(b->c); free(b->t);            /* the GPU has it now */
     m.vertices = NULL; m.normals = NULL; m.colors = NULL;
-    b->v = b->n = NULL; b->c = NULL; b->count = b->cap = 0;
+    b->v = b->n = b->t = NULL; b->c = NULL; b->count = b->cap = 0;
     return m;
 }
 
@@ -202,7 +204,7 @@ typedef struct { Chunk *c; int n; } Chunked;
 static Chunked terrain, scenery, grass;
 static int chunksDrawn, chunksTotal, trisDrawn;
 
-static Chunked UploadChunks(MeshBuf *b, float size) {
+static Chunked UploadChunks(MeshBuf *b, float size, bool objects) {
     Chunked out = { 0 };
     int tris = b->count / 3;
     if (tris == 0) return out;
@@ -228,12 +230,14 @@ static Chunked UploadChunks(MeshBuf *b, float size) {
         m->vertices = MemAlloc(count[k] * 9 * sizeof(float));
         m->normals = MemAlloc(count[k] * 9 * sizeof(float));
         m->colors = MemAlloc(count[k] * 12);
+        if (objects) m->texcoords = MemAlloc(count[k] * 6 * sizeof(float));
     }
     for (int t = 0; t < tris; t++) {                /* vertexCount doubles as the fill mark */
         Mesh *m = &out.c[slot[cell[t]]].mesh;
         memcpy(m->vertices + m->vertexCount * 3, b->v + t * 9, 9 * sizeof(float));
         memcpy(m->normals + m->vertexCount * 3, b->n + t * 9, 9 * sizeof(float));
         memcpy(m->colors + m->vertexCount * 4, b->c + t * 12, 12);
+        if (objects) memcpy(m->texcoords + m->vertexCount * 2, b->t + t * 6, 6 * sizeof(float));
         m->vertexCount += 3;
     }
     for (int k = 0; k < out.n; k++) {
@@ -246,30 +250,25 @@ static Chunked UploadChunks(MeshBuf *b, float size) {
         c->mid = Vector3Scale(Vector3Add(lo, hi), 0.5f);
         c->r = Vector3Distance(lo, hi) * 0.5f;
         UploadMesh(&c->mesh, false);
-        MemFree(c->mesh.vertices); MemFree(c->mesh.normals); MemFree(c->mesh.colors);     /* the GPU has it now */
-        c->mesh.vertices = c->mesh.normals = NULL; c->mesh.colors = NULL;
+        MemFree(c->mesh.vertices); MemFree(c->mesh.normals); MemFree(c->mesh.colors); MemFree(c->mesh.texcoords);     /* the GPU has it now */
+        c->mesh.vertices = c->mesh.normals = c->mesh.texcoords = NULL; c->mesh.colors = NULL;
     }
     free(cell); free(count); free(slot);
-    free(b->v); free(b->n); free(b->c);
-    b->v = b->n = NULL; b->c = NULL; b->count = b->cap = 0;
+    free(b->v); free(b->n); free(b->c); free(b->t);
+    b->v = b->n = b->t = NULL; b->c = NULL; b->count = b->cap = 0;
     return out;
 }
 
 /* Draws the chunks in view (or all of them). raylib's DrawMesh sets the shader up afresh on every
    call, which adds up over a hundred chunks; so it draws the first one, and the rest reuse what it
    left in the shader and only swap the vertex array. */
-static float SegDist(Vector3 p, Vector3 a, Vector3 b) {
-    Vector3 ab = Vector3Subtract(b, a);
-    float t = Vector3DotProduct(Vector3Subtract(p, a), ab) / fmaxf(Vector3DotProduct(ab, ab), 1e-6f);
-    return Vector3Distance(p, Vector3Add(a, Vector3Scale(ab, t < 0 ? 0 : t > 1 ? 1 : t)));
-}
-enum { CHUNKS_SEEN, CHUNKS_ALL, CHUNKS_WINDOW };
+enum { CHUNKS_SEEN, CHUNKS_ALL, CHUNKS_NEAR };      /* in view; every one; in view and around the player */
 static void DrawChunks(const Chunked *set, int all) {
     bool first = true;
     for (int k = 0; k < set->n; k++) {
         const Chunk *c = &set->c[k];
-        if (all == CHUNKS_WINDOW) {                 /* only what the line of sight passes near */
-            if (SegDist(c->mid, cutEye, cutFeet) > c->r + 12 || !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
+        if (all == CHUNKS_NEAR) {
+            if (hypotf(c->mid.x - G.player.x, c->mid.z - G.player.z) > c->r + 45 || !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
         } else {
             chunksTotal++;
             if (!all && !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
@@ -332,9 +331,9 @@ void RenderLoadScene(void) {
     loaded = true;
     SceneGenerate(NULL);
     TraceLog(LOG_INFO, "RENDER: terrain %d, scenery %d, grass %d triangles", SCENE.terrain.count / 3, SCENE.scenery.count / 3, SCENE.grass.count / 3);
-    terrain = UploadChunks(&SCENE.terrain, 120);     /* the ground is plain: bigger chunks, fewer of them */
-    scenery = UploadChunks(&SCENE.scenery, 60);      /* one screen of the map */
-    grass = UploadChunks(&SCENE.grass, 60);
+    terrain = UploadChunks(&SCENE.terrain, 120, false);     /* the ground is plain: bigger chunks, fewer of them */
+    scenery = UploadChunks(&SCENE.scenery, 60, true);      /* one screen of the map */
+    grass = UploadChunks(&SCENE.grass, 60, false);
     TraceLog(LOG_INFO, "RENDER: chunks: terrain %d, scenery %d, grass %d", terrain.n, scenery.n, grass.n);
     water = Upload(&SCENE.water);
     stars = Upload(&SCENE.stars);
@@ -358,7 +357,7 @@ static bool bakeBatchReady;
 static int bakeSlot = -1;
 
 bool RenderBakeBegin(int slot) {
-    if (slot < 0 || slot >= NUM_BAKED || bakedState[slot] || bakeSlot >= 0) return false;
+    if (slot < 0 || slot >= NUM_BAKED || bakedState[slot] || bakeSlot >= 0 || silhouetteOn) return false;
     if (!bakeBatchReady) { bakeBatch = rlLoadRenderBatch(1, 16384); bakeBatchReady = true; }
     rlDrawRenderBatchActive();                      /* what is waiting to be drawn goes first */
     rlSetRenderBatchActive(&bakeBatch);
@@ -469,21 +468,99 @@ void RenderRoom(int building) {
     SetF(locMesh, 0);
 }
 
-static bool cutOn;
+/* ---------- the player's outline through whatever hides them ---------- */
+/* Between RenderSilhouette(true) and (false) the lit shader paints a flat, half-dotted colour, and
+   only where something already drawn is in front: draw the player there before drawing them
+   properly, and they show through walls and trees as an outline. */
+#ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl3.h>
+#else
+#include "external/glad.h"
+#endif
 
-/* the window in the scenery in front of the player, drawn over them with real transparency. It
-   comes after everything solid and does not write depth, so what lies behind stays as drawn. */
-void RenderSeeThrough(void) {
-    if (!loaded || !cutOn) return;
+void RenderSilhouette(bool on) {
+    rlDrawRenderBatchActive();                      /* what was drawn so far keeps the state it was drawn in */
+    float n = (float)rlGetCullDistanceNear(), f = (float)rlGetCullDistanceFar();
+    Vector3 v = { on ? 1.0f : 0.0f, (f + n) / (f - n), -2 * f * n / (f - n) };     /* and how depth follows distance */
+    SetShaderValue(lit, locSil, &v, SHADER_UNIFORM_VEC3);
+    glDepthFunc(on ? GL_GREATER : GL_LEQUAL);
+    if (on) rlDisableDepthMask(); else rlEnableDepthMask();
+    silhouetteOn = on;
+}
+
+/* ---------- whole objects that fade when they hide the player ---------- */
+#define FADE_SLOTS 8
+#define FADE_TO    0.30f                            /* how solid a fully faded object still is */
+static float objFade[MAX_OBJ];                      /* 0 solid .. 1 fully faded */
+static float fadeList[FADE_SLOTS * 2];              /* (number, opacity) of the objects fading now */
+static int fadeCount;
+
+/* does the line of sight, from the eye to just short of the player's chest, pass through object o? */
+static bool ObjHides(const SceneObj *o, Vector3 eye, Vector3 chest) {
+    const float m = 0.5f;
+    if (fmaxf(eye.x, chest.x) < o->lo[0] - m || fminf(eye.x, chest.x) > o->hi[0] + m ||
+        fmaxf(eye.z, chest.z) < o->lo[2] - m || fminf(eye.z, chest.z) > o->hi[2] + m ||
+        fmaxf(eye.y, chest.y) < o->lo[1] - m || fminf(eye.y, chest.y) > o->hi[1] + m) return false;
+    float len = Vector3Distance(eye, chest);
+    if (len < 2) return false;
+    int n = (int)(len * 2) + 1;
+    float cx = (o->lo[0] + o->hi[0]) / 2, cz = (o->lo[2] + o->hi[2]) / 2;
+    float rx = (o->hi[0] - o->lo[0]) / 2 * 0.85f + 0.3f, rz = (o->hi[2] - o->lo[2]) / 2 * 0.85f + 0.3f;
+    for (int i = 0; i <= n; i++) {
+        float u = (1 - 1.2f / len) * i / n;
+        Vector3 p = Vector3Lerp(eye, chest, u);
+        if (p.y < o->lo[1] - m || p.y > o->hi[1] + m) continue;
+        if (o->round) { if ((p.x - cx) * (p.x - cx) / (rx * rx) + (p.z - cz) * (p.z - cz) / (rz * rz) < 1) return true; }
+        else if (p.x > o->lo[0] - m && p.x < o->hi[0] + m && p.z > o->lo[2] - m && p.z < o->hi[2] + m) return true;
+    }
+    return false;
+}
+
+void RenderFade(Vector3 eye, float dt) {
+    Vector3 chest = { G.player.x, GroundHeight(G.player.x, G.player.z) + 1.8f, G.player.z };
+    bool on = G.intro >= 1 && G.inside < 0;
+    float best[FADE_SLOTS];
+    fadeCount = 0;
+    for (int i = 1; i <= SCENE.numObj; i++) {
+        bool hides = on && ObjHides(&SCENE.obj[i], eye, chest);
+        if (!hides && objFade[i] <= 0) continue;
+        float f = objFade[i];
+        if (dt < 0) f = hides ? 1 : 0;
+        else f = hides ? fminf(1, f + dt * 5) : fmaxf(0, f - dt * 3.5f);
+        objFade[i] = f;
+        if (f <= 0.002f) continue;
+        /* the most faded ones get the slots */
+        int at = fadeCount < FADE_SLOTS ? fadeCount++ : -1;
+        if (at < 0) { for (int k = 0; k < FADE_SLOTS; k++) if (best[k] < f && (at < 0 || best[k] < best[at])) at = k; }
+        if (at < 0) continue;
+        best[at] = f;
+        float e = f * f * (3 - 2 * f);
+        fadeList[at * 2] = (float)i; fadeList[at * 2 + 1] = 1 - e * (1 - FADE_TO);
+    }
+    for (int k = fadeCount; k < FADE_SLOTS; k++) { fadeList[k * 2] = -1; fadeList[k * 2 + 1] = 1; }
+    SetShaderValueV(lit, locFades, fadeList, SHADER_UNIFORM_VEC2, FADE_SLOTS);
+}
+
+/* The fading objects, drawn over the player with real transparency once everything solid is there.
+   First only their depth, then their colour where it is the nearest of them: so an object shows as
+   one veil, not as every wall and branch of it laid over one another. */
+void RenderFaded(void) {
+    if (!loaded || fadeCount == 0) return;
     rlDrawRenderBatchActive();
     SetF(locMesh, 1);
-    SetF(locCutOn, 2);
-    rlDisableDepthMask();
+    SetF(locFadePass, 2);
     rlEnableBackfaceCulling();
-    DrawChunks(&scenery, CHUNKS_WINDOW);
-    rlDisableBackfaceCulling();
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    DrawChunks(&scenery, CHUNKS_NEAR);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthFunc(GL_EQUAL);
+    rlDisableDepthMask();
+    DrawChunks(&scenery, CHUNKS_NEAR);
     rlEnableDepthMask();
-    SetF(locCutOn, 0);
+    glDepthFunc(GL_LEQUAL);
+    rlDisableBackfaceCulling();
+    SetF(locFadePass, 0);
     SetF(locMesh, 0);
 }
 
@@ -493,18 +570,12 @@ void RenderWorld(float t) {
     chunksDrawn = chunksTotal = trisDrawn = 0;
     SetF(locMesh, 1);
     DrawChunks(&terrain, false);
-    /* scenery that would hide the player is left out just where it covers them: that window is put
-       back, see-through, by RenderSeeThrough once the player has been drawn */
-    cutFeet = (Vector3){ G.player.x, GroundHeight(G.player.x, G.player.z), G.player.z };
-    cutOn = G.intro >= 1;
-    SetShaderValue(lit, locCutTo, &cutFeet, SHADER_UNIFORM_VEC3);
-    SetF(locCutOn, cutOn ? 1 : 0);
-    /* only outer faces are drawn, so a camera that ends up inside a house looks straight out of it,
-       and the window only ever has one wall of it to show */
+    /* only outer faces are drawn, so a camera that ends up inside a house looks straight out of it */
+    SetF(locFadePass, fadeCount ? 1 : 0);                      /* objects that are fading wait for RenderFaded */
     rlEnableBackfaceCulling();
     DrawChunks(&scenery, false);
     rlDisableBackfaceCulling();
-    SetF(locCutOn, 0);
+    SetF(locFadePass, 0);
     DrawChunks(&grass, false);
     SetF(locFog, 0);
     SetF(locShadowOn, 0);

@@ -210,12 +210,18 @@ void DrawActors(float t);
 void DrawPlayer(void);                                         /* just the player and what they carry */
 
 /* ---------- scene.c: builds the valley's geometry in memory (no drawing, so it also runs headless) ---------- */
-typedef struct { float *v, *n; unsigned char *c; int count, cap; } MeshBuf;
+typedef struct { float *v, *n, *t; unsigned char *c; int count, cap; } MeshBuf;      /* t: object number of each vertex (scenery) */
+/* A building, a tower or a tree: something that fades out as a whole when it gets between the
+   camera and the player. Scenery vertices carry its number; 0 is everything that never fades. */
+#define MAX_OBJ 8192
+typedef struct { float lo[3], hi[3]; bool round; } SceneObj;   /* its box; round: an upright cylinder in that box (trees) */
 #define NUM_CLOUDS 22
 typedef struct {
     MeshBuf terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS];
     float cloudX[NUM_CLOUDS], cloudY[NUM_CLOUDS], cloudZ[NUM_CLOUDS], cloudV[NUM_CLOUDS];
     Vector3 smoke[3];
+    SceneObj obj[MAX_OBJ];
+    int numObj;                                                /* objects are numbered 1 .. numObj */
 } SceneData;
 extern SceneData SCENE;
 void SceneGenerate(const char *dumpDir);                       /* idempotent; dumpDir (or NULL) gets check files */
@@ -237,7 +243,9 @@ bool  RenderBaked(int slot);                                  /* draws a recorde
 void  RenderStats(int *chunks, int *of, int *tris);            /* how much of the valley the last frame drew */
 void  RenderSetView(Camera3D cam);                            /* the camera this frame is drawn from */
 bool  RenderSees(float x, float y, float z, float r);         /* could a ball of radius r there be on screen? */
-void  RenderSeeThrough(void);                                 /* scenery in front of the player, transparent; after the actors */
+void  RenderFade(Vector3 eye, float dt);                      /* works out which objects hide the player; dt < 0 fades at once */
+void  RenderFaded(void);                                      /* draws those objects, see-through; after the actors */
+void  RenderSilhouette(bool on);                              /* while on, what is drawn shows only where it is hidden, as a flat outline */
 void  RenderTranslucent(float t);                             /* smoke and the river, after everything solid */
 
 #endif

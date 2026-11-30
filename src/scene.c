@@ -90,6 +90,19 @@ static int xt = 0;
 static bool nmDirty = true;
 static unsigned char cur[4] = { 255, 255, 255, 255 };
 static double bb[6];
+/* The object being built (0: none). Whatever is built from a Site() to the Pop() that closes it is
+   one object; a tree is one; the castle is split into several by hand. */
+static int curObj = 0, objDepth = -1;
+static int ObjNew(void) {                                      /* starts a new object; returns the one it replaces */
+    int was = curObj;
+    curObj = 0;
+    if (SCENE.numObj < MAX_OBJ - 1) {
+        curObj = ++SCENE.numObj;
+        SceneObj *o = &SCENE.obj[curObj];
+        o->lo[0] = o->lo[1] = o->lo[2] = 1e30f; o->hi[0] = o->hi[1] = o->hi[2] = -1e30f; o->round = false;
+    }
+    return was;
+}
 
 static void SetCol(Hex c) {
     cur[0] = (c >> 16) & 255; cur[1] = (c >> 8) & 255; cur[2] = c & 255; cur[3] = (c >> 24) ? 250 : 255;
@@ -101,7 +114,10 @@ static void Identity(void) {
     nmDirty = true;
 }
 static void Push(void) { memcpy(XS[xt + 1], XS[xt], sizeof(XS[0])); xt++; }
-static void Pop(void) { xt--; nmDirty = true; }
+static void Pop(void) {
+    xt--; nmDirty = true;
+    if (objDepth >= 0 && xt < objDepth) { curObj = 0; objDepth = -1; }      /* the Site that began the object is closed */
+}
 static void Mul(const double a[3][4]) {                        /* current = current * a */
     double r[3][4];
     for (int i = 0; i < 3; i++)
@@ -123,7 +139,10 @@ static void At(double x, double y, double z, double rx, double ry, double rz) {
     if (rz != 0) RotZ(rz);
 }
 /* start something standing on the ground at (x, z), turned by ry */
-static void Site(double x, double z, double ry) { At(x, H(x, z), z, 0, ry, 0); }
+static void Site(double x, double z, double ry) {
+    At(x, H(x, z), z, 0, ry, 0);
+    if (!curObj) { ObjNew(); objDepth = xt; }
+}
 
 static void V(double x, double y, double z, double nx, double ny, double nz) {
     const double (*m)[4] = XS[xt];
@@ -138,6 +157,7 @@ static void V(double x, double y, double z, double nx, double ny, double nz) {
         B->v = realloc(B->v, (size_t)B->cap * 3 * sizeof(float));
         B->n = realloc(B->n, (size_t)B->cap * 3 * sizeof(float));
         B->c = realloc(B->c, (size_t)B->cap * 4);
+        B->t = realloc(B->t, (size_t)B->cap * 2 * sizeof(float));
     }
     double px = m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3], py = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3],
            pz = m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3];
@@ -148,6 +168,11 @@ static void V(double x, double y, double z, double nx, double ny, double nz) {
     v[0] = (float)px; v[1] = (float)py; v[2] = (float)pz;
     n[0] = (float)(ax / l); n[1] = (float)(ay / l); n[2] = (float)(az / l);
     memcpy(B->c + B->count * 4, cur, 4);
+    B->t[B->count * 2] = B == &SCENE.scenery ? (float)curObj : 0; B->t[B->count * 2 + 1] = 0;
+    if (curObj && B == &SCENE.scenery) {
+        SceneObj *o = &SCENE.obj[curObj];
+        for (int k = 0; k < 3; k++) { if (v[k] < o->lo[k]) o->lo[k] = v[k]; if (v[k] > o->hi[k]) o->hi[k] = v[k]; }
+    }
     B->count++;
     if (B->count % 3 == 0) {              /* wind every triangle counter-clockwise as seen from the side its normals point to */
         float *a = B->v + (B->count - 3) * 3, *b = a + 3, *c = a + 6, *na = B->n + (B->count - 3) * 3;
@@ -516,12 +541,17 @@ static bool OnBank(double x, double z) {
     return n > -.5 && n < 1.5;
 }
 static int markV, markS, markT;
-static void TreeBegin(void) { markV = SCENE.scenery.count; markS = NUM_SOLIDS; markT = NUM_TREES; }
+static void TreeBegin(void) {
+    markV = SCENE.scenery.count; markS = NUM_SOLIDS; markT = NUM_TREES;
+    ObjNew();
+    if (curObj) SCENE.obj[curObj].round = true;
+}
 static bool NoPlants(double x, double z) {
     return WorldWater(x, z) < 12 || OnBank(x, z);
 }
 static void TreeEnd(double x, double z) {
     if (NoPlants(x, z)) { SCENE.scenery.count = markV; NUM_SOLIDS = markS; NUM_TREES = markT; }
+    curObj = 0;
 }
 static void Pine(double x, double z, double s) {
     TreeBegin();
@@ -660,6 +690,7 @@ static void House(int b, double face, double w, double d, double h, Hex wall, He
 }
 
 static void Tower(double x, double z, double r, double h, Hex roofC) {
+    int was = ObjNew();                                        /* each tower fades by itself */
     Cyl(r, r * 1.04, h, STONE, x, h / 2, z, 16);
     for (int i = 0; i < 10; i++) {
         double a = i / 10.0 * PID * 2;
@@ -667,6 +698,7 @@ static void Tower(double x, double z, double r, double h, Hex roofC) {
     }
     if (roofC) Cone(r * 1.15, r * 1.9, roofC, x, h + 1.4 + r * .95, z, 16);
     Box(1, 2.4, .3, WIN, x, h * .7, z + r + .05);
+    curObj = was;
     SolidCircle(CASTLE_X + x, CASTLE_Z + z, r + .2);
 }
 static void BuildCastle(void) {
@@ -675,7 +707,10 @@ static void BuildCastle(void) {
     Box(2.6, 3, .4, 0xc02020, 0, 10, 9.8); Box(1.2, 1.2, .45, 0xfcfc54, 0, 10, 9.9);
     for (double x = -17; x <= 17.1; x += 2.4) Box(1.2, 1.4, 3.2, STONE, x, 12.7, 8);
     Tower(-6.6, 9, 3.6, 16, 0); Tower(6.6, 9, 3.6, 16, 0); Tower(-20, 6, 5, 22, ROOFBLUE); Tower(20, 6, 5, 22, ROOFBLUE);
+    int gate = ObjNew();                                       /* the keep is its own object, apart from the gatehouse */
     Box(26, 20, 14, STONE2, 0, 10, -6);
+    int keep = curObj;
+    curObj = 0;                                                /* what stands on the roof never fades: the player walks among it */
     /* the roof of the keep can be walked on: a parapet all round, a hatch above each staircase of the
        hall, and a place for an object looking out over the gate */
     {
@@ -697,9 +732,13 @@ static void BuildCastle(void) {
         }
     }
     static const double WX[4] = { -8, -3, 3, 8 };
+    curObj = keep;
     for (int i = 0; i < 4; i++) Box(1.2, 2.6, .3, WIN, WX[i], 15, 1.1);
+    curObj = gate;
     Tower(-12, -12, 2.8, 26, ROOFBLUE); Tower(12, -12, 2.8, 26, ROOFBLUE); Tower(0, -8, 4, 29, ROOFBLUE);
+    curObj = 0;
     Box(.15, 4, .15, 0xffffff, 0, 39.5, -8);                   /* flagpole; the flag itself is drawn each frame */
+    curObj = gate;
     Pop();
     SolidBox(CASTLE_X, CASTLE_Z + 3.5, 18, 6, 0, .2);           /* gatehouse wall and the yard behind it */
     SolidBox(CASTLE_X, CASTLE_Z - 6, 13, 7, 0, .2);             /* keep */

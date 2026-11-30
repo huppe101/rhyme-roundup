@@ -367,12 +367,18 @@ static void RenderFrame(float dt) {
     } else {
         RenderSky(cam, dt);
         RenderLit(cam.position, true);
+        RenderFade(cam.position, dt);
         RenderWorld(t);
         RenderBeginLit();
+        if (G.intro >= 1) {                          /* where scenery hides the player, their outline shows through it */
+            RenderSilhouette(true);
+            DrawPlayer();
+            RenderSilhouette(false);
+        }
         RenderProps(t);
         DrawActors(t);
         RenderEndLit();
-        RenderSeeThrough();
+        RenderFaded();
         RenderTranslucent(t);
     }
     EndMode3D();
