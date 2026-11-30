@@ -98,6 +98,7 @@ The camera stays behind you and turns with you. While you stand still, the mouse
 | Tab | map with names and your position |
 | I | item checklist |
 | F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
+| F3 | show or hide the FPS counter |
 | R | restart with a new shuffle (asks first: Y / Enter to confirm, N to cancel) |
 
 Things happen once per approach: to swap back or ask again, step away and walk up again.

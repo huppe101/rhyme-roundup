@@ -144,38 +144,38 @@ static void Site(double x, double z, double ry) {
     if (!curObj) { ObjNew(); objDepth = xt; }
 }
 
-static void V(double x, double y, double z, double nx, double ny, double nz) {
-    const double (*m)[4] = XS[xt];
-    if (nmDirty) {
-        NM[0][0] = m[1][1] * m[2][2] - m[1][2] * m[2][1]; NM[0][1] = m[1][2] * m[2][0] - m[1][0] * m[2][2]; NM[0][2] = m[1][0] * m[2][1] - m[1][1] * m[2][0];
-        NM[1][0] = m[0][2] * m[2][1] - m[0][1] * m[2][2]; NM[1][1] = m[0][0] * m[2][2] - m[0][2] * m[2][0]; NM[1][2] = m[0][1] * m[2][0] - m[0][0] * m[2][1];
-        NM[2][0] = m[0][1] * m[1][2] - m[0][2] * m[1][1]; NM[2][1] = m[0][2] * m[1][0] - m[0][0] * m[1][2]; NM[2][2] = m[0][0] * m[1][1] - m[0][1] * m[1][0];
-        nmDirty = false;
+/* Scenery and grass are built twice over: as they are, and in a plainer form with fewer triangles
+   that is drawn where it is far from the camera (see DrawChunks). lodEmit says which form what is
+   being built belongs to: 1 the full one, 2 the plain one, 3 both, the same in each. */
+static int lodEmit = 3;
+/* A shape built in both forms says where it stands, so that both land in the same chunk. */
+static bool anchored = false;
+static double anchorX, anchorZ;
+static MeshBuf *FarOf(MeshBuf *b) {
+    return b == &SCENE.scenery ? &SCENE.sceneryFar : b == &SCENE.grass ? &SCENE.grassFar : b == &SCENE.terrain ? &SCENE.terrainFar : NULL;
+}
+
+static void Put(MeshBuf *mb, bool objects, const float p[3], const float nm[3]) {
+    if (mb->count == mb->cap) {
+        mb->cap = mb->cap ? mb->cap * 2 : 1 << 16;
+        mb->v = realloc(mb->v, (size_t)mb->cap * 3 * sizeof(float));
+        mb->n = realloc(mb->n, (size_t)mb->cap * 3 * sizeof(float));
+        mb->c = realloc(mb->c, (size_t)mb->cap * 4);
+        mb->t = realloc(mb->t, (size_t)mb->cap * 3 * sizeof(float));
     }
-    if (B->count == B->cap) {
-        B->cap = B->cap ? B->cap * 2 : 1 << 16;
-        B->v = realloc(B->v, (size_t)B->cap * 3 * sizeof(float));
-        B->n = realloc(B->n, (size_t)B->cap * 3 * sizeof(float));
-        B->c = realloc(B->c, (size_t)B->cap * 4);
-        B->t = realloc(B->t, (size_t)B->cap * 2 * sizeof(float));
-    }
-    double px = m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3], py = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3],
-           pz = m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3];
-    double ax = NM[0][0] * nx + NM[0][1] * ny + NM[0][2] * nz, ay = NM[1][0] * nx + NM[1][1] * ny + NM[1][2] * nz,
-           az = NM[2][0] * nx + NM[2][1] * ny + NM[2][2] * nz, l = sqrt(ax * ax + ay * ay + az * az);
-    if (l < 1e-12) { ax = 0; ay = 1; az = 0; l = 1; }
-    float *v = B->v + B->count * 3, *n = B->n + B->count * 3;
-    v[0] = (float)px; v[1] = (float)py; v[2] = (float)pz;
-    n[0] = (float)(ax / l); n[1] = (float)(ay / l); n[2] = (float)(az / l);
-    memcpy(B->c + B->count * 4, cur, 4);
-    B->t[B->count * 2] = B == &SCENE.scenery ? (float)curObj : 0; B->t[B->count * 2 + 1] = 0;
-    if (curObj && B == &SCENE.scenery) {
+    memcpy(mb->v + mb->count * 3, p, 3 * sizeof(float));
+    memcpy(mb->n + mb->count * 3, nm, 3 * sizeof(float));
+    memcpy(mb->c + mb->count * 4, cur, 4);
+    float *t = mb->t + mb->count * 3;
+    t[0] = objects ? (float)curObj : 0;
+    t[1] = anchored ? (float)anchorX : NO_ANCHOR; t[2] = anchored ? (float)anchorZ : NO_ANCHOR;
+    if (curObj && objects) {
         SceneObj *o = &SCENE.obj[curObj];
-        for (int k = 0; k < 3; k++) { if (v[k] < o->lo[k]) o->lo[k] = v[k]; if (v[k] > o->hi[k]) o->hi[k] = v[k]; }
+        for (int k = 0; k < 3; k++) { if (p[k] < o->lo[k]) o->lo[k] = p[k]; if (p[k] > o->hi[k]) o->hi[k] = p[k]; }
     }
-    B->count++;
-    if (B->count % 3 == 0) {              /* wind every triangle counter-clockwise as seen from the side its normals point to */
-        float *a = B->v + (B->count - 3) * 3, *b = a + 3, *c = a + 6, *na = B->n + (B->count - 3) * 3;
+    mb->count++;
+    if (mb->count % 3 == 0) {              /* wind every triangle counter-clockwise as seen from the side its normals point to */
+        float *a = mb->v + (mb->count - 3) * 3, *b = a + 3, *c = a + 6, *na = mb->n + (mb->count - 3) * 3;
         float e1[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, e2[3] = { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
         float g[3] = { e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0] };
         float s[3] = { na[0] + na[3] + na[6], na[1] + na[4] + na[7], na[2] + na[5] + na[8] };
@@ -184,10 +184,28 @@ static void V(double x, double y, double z, double nx, double ny, double nz) {
                 float t = b[k]; b[k] = c[k]; c[k] = t;
                 t = na[3 + k]; na[3 + k] = na[6 + k]; na[6 + k] = t;
             }
-            unsigned char *cb = B->c + (B->count - 2) * 4, tmp[4];
+            unsigned char *cb = mb->c + (mb->count - 2) * 4, tmp[4];
             memcpy(tmp, cb, 4); memcpy(cb, cb + 4, 4); memcpy(cb + 4, tmp, 4);
         }
     }
+}
+static void V(double x, double y, double z, double nx, double ny, double nz) {
+    const double (*m)[4] = XS[xt];
+    if (nmDirty) {
+        NM[0][0] = m[1][1] * m[2][2] - m[1][2] * m[2][1]; NM[0][1] = m[1][2] * m[2][0] - m[1][0] * m[2][2]; NM[0][2] = m[1][0] * m[2][1] - m[1][1] * m[2][0];
+        NM[1][0] = m[0][2] * m[2][1] - m[0][1] * m[2][2]; NM[1][1] = m[0][0] * m[2][2] - m[0][2] * m[2][0]; NM[1][2] = m[0][1] * m[2][0] - m[0][0] * m[2][1];
+        NM[2][0] = m[0][1] * m[1][2] - m[0][2] * m[1][1]; NM[2][1] = m[0][2] * m[1][0] - m[0][0] * m[1][2]; NM[2][2] = m[0][0] * m[1][1] - m[0][1] * m[1][0];
+        nmDirty = false;
+    }
+    double px = m[0][0] * x + m[0][1] * y + m[0][2] * z + m[0][3], py = m[1][0] * x + m[1][1] * y + m[1][2] * z + m[1][3],
+           pz = m[2][0] * x + m[2][1] * y + m[2][2] * z + m[2][3];
+    double ax = NM[0][0] * nx + NM[0][1] * ny + NM[0][2] * nz, ay = NM[1][0] * nx + NM[1][1] * ny + NM[1][2] * nz,
+           az = NM[2][0] * nx + NM[2][1] * ny + NM[2][2] * nz, l = sqrt(ax * ax + ay * ay + az * az);
+    if (l < 1e-12) { ax = 0; ay = 1; az = 0; l = 1; }
+    float p[3] = { (float)px, (float)py, (float)pz }, nm[3] = { (float)(ax / l), (float)(ay / l), (float)(az / l) };
+    MeshBuf *far = FarOf(B);
+    if ((lodEmit & 1) || !far) Put(B, B == &SCENE.scenery, p, nm);
+    if ((lodEmit & 2) && far) Put(far, false, p, nm);
     if (dumpM) {
         if (px < bb[0]) bb[0] = px;
         if (py < bb[1]) bb[1] = py;
@@ -400,6 +418,8 @@ static void AddI(int k, double x, double y, double z, double sx, double sy, doub
     SetCol(col);
     At(x, y, z, rx, ry, rz);
     Scale(sx, sy, sz);
+    anchored = true; anchorX = x; anchorZ = z;
+    lodEmit = 1;                                               /* as it is */
     switch (k) {
     case K_BOX:   uBox(1, 1, 1); break;
     case K_CONE:  uCyl(0, 1, 1, far ? 8 : 12, 1); break;
@@ -409,6 +429,18 @@ static void AddI(int k, double x, double y, double z, double sx, double sy, doub
     case K_ROCK:  uIco(sx < 0.6 ? 0 : sx < 2.5 ? 1 : 2, true); break;
     case K_BLADE: uCyl(0, 1, 1, 3, 0); break;
     }
+    lodEmit = 2;                                               /* and plainer, for when it is far off */
+    switch (k) {
+    case K_BOX:   uBox(1, 1, 1); break;
+    case K_CONE:  uCyl(0, 1, 1, 6, 1); break;
+    case K_SPH:   if (sx < 0.5) uSphere(2, 4, 0); else if (sx < 1) uSphere(3, 5, 0); else uSphere(4, 6, 0); break;
+    case K_CYL:   uCyl(.8, 1, 1, sx < 0.2 ? 3 : 4, 0); break;
+    case K_ICO:   uIco(!far && sx >= 2.0 ? 1 : 0, false); break;
+    case K_ROCK:  uIco(sx < 2.5 ? 0 : 1, true); break;
+    case K_BLADE: V(0, -.5, 1, 0, 1, 1); V(.866, -.5, -.5, .866, 1, -.5); V(0, .5, 0, .866, 1, .5); break;      /* one face of the three */
+    }
+    lodEmit = 3;
+    anchored = false;
     Pop();
     B = was;
     dumpM = keep;
@@ -540,9 +572,9 @@ static bool OnBank(double x, double z) {
     double n = WorldBankN(x, z);
     return n > -.5 && n < 1.5;
 }
-static int markV, markS, markT;
+static int markV, markF, markS, markT;
 static void TreeBegin(void) {
-    markV = SCENE.scenery.count; markS = NUM_SOLIDS; markT = NUM_TREES;
+    markV = SCENE.scenery.count; markF = SCENE.sceneryFar.count; markS = NUM_SOLIDS; markT = NUM_TREES;
     ObjNew();
     if (curObj) SCENE.obj[curObj].round = true;
 }
@@ -550,7 +582,7 @@ static bool NoPlants(double x, double z) {
     return WorldWater(x, z) < 12 || OnBank(x, z);
 }
 static void TreeEnd(double x, double z) {
-    if (NoPlants(x, z)) { SCENE.scenery.count = markV; NUM_SOLIDS = markS; NUM_TREES = markT; }
+    if (NoPlants(x, z)) { SCENE.scenery.count = markV; SCENE.sceneryFar.count = markF; NUM_SOLIDS = markS; NUM_TREES = markT; }
     curObj = 0;
 }
 static void Pine(double x, double z, double s) {
@@ -1835,6 +1867,7 @@ static void EmitTV(double x, double z, TV v) {
 #define FZ0 (-156.0)
 #define FZ1 168.0
 #define COARSE 6.0
+#define FAR_STEP 3                        /* must divide COARSE, and the fine grid into whole chunks (see RenderLoadScene) */
 static void BuildGrid(double x0, double x1, double z0, double z1, double step, bool fine) {
     int nx = (int)((x1 - x0) / step + .5), nz = (int)((z1 - z0) / step + .5), w = nx + 1;
     TV *tv = malloc((size_t)w * (nz + 1) * sizeof(TV));
@@ -1850,19 +1883,26 @@ static void BuildGrid(double x0, double x1, double z0, double z1, double step, b
                 tv[j * w + i] = MixTV(TerrainVertex(xc, z), TerrainVertex(xc + COARSE, z), (x - xc) / COARSE);
             } else tv[j * w + i] = TerrainVertex(x, z);
         }
-    for (int j = 0; j < nz; j++)
-        for (int i = 0; i < nx; i++) {
-            double xa = x0 + i * step, za = z0 + j * step, xb = xa + step, zb = za + step;
-            if (!fine && xa > FX0 - .01 && xb < FX1 + .01 && za > FZ0 - .01 && zb < FZ1 + .01) continue;
-            TV a = tv[j * w + i], b = tv[j * w + i + 1], c = tv[(j + 1) * w + i], d = tv[(j + 1) * w + i + 1];
-            if ((i + j) & 1) {
-                EmitTV(xa, za, a); EmitTV(xa, zb, c); EmitTV(xb, zb, d);
-                EmitTV(xa, za, a); EmitTV(xb, zb, d); EmitTV(xb, za, b);
-            } else {
-                EmitTV(xa, za, a); EmitTV(xa, zb, c); EmitTV(xb, za, b);
-                EmitTV(xb, za, b); EmitTV(xa, zb, c); EmitTV(xb, zb, d);
+    /* the fine grid twice: as it is, and for far off with every FAR_STEP-th point only (the coarse
+       grid is the same in both) */
+    for (int far = 0; far < (fine ? 2 : 1); far++) {
+        int q = far ? FAR_STEP : 1;
+        lodEmit = fine ? 1 << far : 3;
+        for (int j = 0; j < nz; j += q)
+            for (int i = 0; i < nx; i += q) {
+                double xa = x0 + i * step, za = z0 + j * step, xb = xa + q * step, zb = za + q * step;
+                if (!fine && xa > FX0 - .01 && xb < FX1 + .01 && za > FZ0 - .01 && zb < FZ1 + .01) continue;
+                TV a = tv[j * w + i], b = tv[j * w + i + q], c = tv[(j + q) * w + i], d = tv[(j + q) * w + i + q];
+                if ((i / q + j / q) & 1) {
+                    EmitTV(xa, za, a); EmitTV(xa, zb, c); EmitTV(xb, zb, d);
+                    EmitTV(xa, za, a); EmitTV(xb, zb, d); EmitTV(xb, za, b);
+                } else {
+                    EmitTV(xa, za, a); EmitTV(xa, zb, c); EmitTV(xb, za, b);
+                    EmitTV(xb, za, b); EmitTV(xa, zb, c); EmitTV(xb, zb, d);
+                }
             }
-        }
+    }
+    lodEmit = 3;
     free(tv);
 }
 static void BuildTerrain(const char *dumpDir) {

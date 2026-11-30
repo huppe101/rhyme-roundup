@@ -169,6 +169,8 @@ static void DrawChecklist(void) {
     }
 }
 
+static bool showFps = false;               /* F3 */
+
 static void DrawHud(Camera3D cam) {
     int sw = UiW(), sh = UiH();
     if (G.intro < 1) {                     /* during the opening flight: just the title, then a hint */
@@ -291,6 +293,7 @@ static void Restart(void) {
 }
 
 static void HandleInput(float dt) {
+    if (IsKeyPressed(KEY_F3)) showFps = !showFps;      /* works everywhere, the opening flight included */
     if (G.intro < 1) {                     /* the opening flight plays by itself; Space, Enter or a click skips it */
         G.player.moving = false;
         if (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) GameEndIntro();
@@ -386,6 +389,12 @@ static void RenderFrame(float dt) {
     if (fade > 0) DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), (Color){ 0, 0, 0, (unsigned char)(fminf(fade, 1) * 255) });
     BeginMode2D((Camera2D){ .zoom = UiScale() });
     DrawHud(cam);
+    if (showFps) {                                   /* top right, clear of the score and the carried item */
+        const char *f = TextFormat("%d FPS", GetFPS());
+        int tw = MeasureText(f, 18);
+        DrawRectangleRounded((Rectangle){ UiW() - tw - 34.0f, 14, tw + 20.0f, 28 }, 0.4f, 8, (Color){ 0, 0, 0, 110 });
+        DrawText(f, UiW() - tw - 24, 19, 18, RAYWHITE);
+    }
     EndMode2D();
     EndDrawing();
 }
@@ -676,6 +685,30 @@ int main(int argc, char **argv) {
             RenderStats(&chunks, &of, &tris);
             printf("at (%4.0f, %4.0f): %.2f ms per frame, %.0f fps, %d of %d chunks, %d valley triangles\n", AT[k][0], AT[k][1], ms, 1000 / ms, chunks, of, tris);
         }
+        /* and the view turning once round the player where the trees stand thickest: scenery fades in and out */
+        int thick = 0, most = -1;
+        for (int i = 0; i < NUM_TREES; i++) {
+            int n = 0;
+            for (int j = 0; j < NUM_TREES; j++) n += hypotf(TREES[i].x - TREES[j].x, TREES[i].z - TREES[j].z) < 18;
+            if (n > most) { most = n; thick = i; }
+        }
+        G.player.x = TREES[thick].x + 4; G.player.z = TREES[thick].z; G.player.facing = PI;
+        double sum = 0, worst = 0;
+        int fadedMost = 0;
+        for (int a = 0; a < 72; a++) {
+            lookYaw = a * 5 * DEG2RAD;
+            for (int i = 0; i < 3; i++) RenderFrame(-1);
+            rlDrawRenderBatchActive(); glFinishCompat();
+            double t0 = GetTime();
+            for (int i = 0; i < 20; i++) RenderFrame(-1);
+            glFinishCompat();
+            double ms = (GetTime() - t0) * 1000 / 20;
+            sum += ms;
+            if (ms > worst) worst = ms;
+            if (RenderFading() > fadedMost) fadedMost = RenderFading();
+        }
+        printf("turning among %d trees at (%4.0f, %4.0f): %.2f ms per frame, worst %.2f ms (%.0f fps), up to %d objects fading\n",
+               most, G.player.x, G.player.z, sum / 72, worst, 1000 / worst, fadedMost);
         CloseWindow();
         return 0;
     }

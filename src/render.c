@@ -7,6 +7,12 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#define GL_SILENCE_DEPRECATION
+#include <OpenGL/gl3.h>
+#else
+#include "external/glad.h"
+#endif
 
 #define RGB(r, g, b) ((Color){ r, g, b, 255 })
 #define SHADOW_RES  4096
@@ -29,23 +35,14 @@
    recorded into a mesh (see RenderBakeBegin): placed by matModel, shaded like mode 0. */
 static const char *VS =
     "#version 330\n"
-    "in vec3 vertexPosition; in vec3 vertexNormal; in vec4 vertexColor; in vec2 vertexTexCoord;\n"
+    "in vec3 vertexPosition; in vec3 vertexNormal; in vec4 vertexColor;\n"
     "uniform mat4 mvp; uniform mat4 matModel; uniform float meshMode; uniform vec3 silhouette;\n"
-    "uniform vec2 fades[8]; uniform float fadePass;\n"
-    "out vec3 fragPos; out vec3 fragNormal; out vec4 fragColor; out float fragFade;\n"
+    "out vec3 fragPos; out vec3 fragNormal; out vec4 fragColor;\n"
     "vec3 lin(vec3 c){ return mix(c*0.0773993808, pow(c*0.9478672986 + 0.0521327014, vec3(2.4)), step(0.04045, c)); }\n"
     "void main(){\n"
     "  fragPos = meshMode > 0.5 ? (matModel*vec4(vertexPosition, 1.0)).xyz : vertexPosition;\n"
     "  fragNormal = meshMode > 1.5 ? mat3(matModel)*vertexNormal : vertexNormal; fragColor = vec4(lin(vertexColor.rgb), vertexColor.a);\n"
     "  gl_Position = mvp*vec4(vertexPosition, 1.0);\n"
-    /* Objects that hide the player fade as a whole. Scenery vertices carry their object's number
-       (vertexTexCoord.x); fades lists the objects fading now (number, opacity). The scenery is drawn
-       in two passes: fadePass 1 leaves those objects out, fadePass 2 draws only them, blended. A
-       triangle in the wrong pass is thrown off the screen here. */
-    "  fragFade = 1.0;\n"
-    "  if (fadePass > 0.5) {\n"
-    "    for (int i = 0; i < 8; i++) if (abs(vertexTexCoord.x - fades[i].x) < 0.5) fragFade = fades[i].y;\n"
-    "    if ((fragFade < 0.999) != (fadePass > 1.5)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }\n"
     /* the outline pass (RenderSilhouette): the same place on screen, but a little nearer the eye, so
        that only what stands well in front of the player, not the grass at their feet, counts as
        hiding them */
@@ -53,21 +50,25 @@ static const char *VS =
     "    gl_Position = vec4(gl_Position.xy*(w/gl_Position.w), silhouette.y*w + silhouette.z, w); } }\n";
 static const char *FS =
     "#version 330\n"
-    "in vec3 fragPos; in vec3 fragNormal; in vec4 fragColor; in float fragFade;\n"
-    "uniform vec4 colDiffuse; uniform vec3 viewPos; uniform vec3 emissive; uniform mat4 lightVP; uniform sampler2D shadowMap;\n"
+    "in vec3 fragPos; in vec3 fragNormal; in vec4 fragColor;\n"
+    "uniform vec4 colDiffuse; uniform vec3 viewPos; uniform vec3 emissive; uniform mat4 lightVP; uniform sampler2DShadow shadowMap;\n"
     "uniform float meshMode; uniform float night; uniform float fogOn; uniform float shadowOn;\n"
-    "uniform float roomMode; uniform vec3 silhouette;\n"
+    "uniform float roomMode; uniform vec3 silhouette; uniform float fade;\n"
     "out vec4 finalColor;\n"
     GLSL_TONE
     "const vec3 FILL = vec3(0.68399, 0.45599, -0.56999);\n"
+    /* How much sun reaches p: nine lookups, each of which the graphics card answers with four texels
+       of the shadow map compared and blended, so the edge is soft over 6 x 6 texels. */
     "float shadow(vec3 p, vec3 n){\n"
     "  vec4 q = lightVP*vec4(p + n*0.45, 1.0); vec3 s = q.xyz/q.w*0.5 + 0.5;\n"
     "  if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0 || s.z > 1.0) return 1.0;\n"
-    "  vec2 tx = 1.25/vec2(textureSize(shadowMap, 0)); float lit = 0.0;\n"
-    "  for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++)\n"
-    "    lit += step(s.z - 0.0005, texture(shadowMap, s.xy + vec2(i, j)*tx).r);\n"
-    "  return lit/25.0; }\n"
+    "  vec2 tx = 2.0/vec2(textureSize(shadowMap, 0)); float lit = 0.0;\n"
+    "  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++)\n"
+    "    lit += texture(shadowMap, vec3(s.xy + vec2(i, j)*tx, s.z - 0.0005));\n"
+    "  return lit/9.0; }\n"
     "void main(){\n"
+    /* laying down depth only (RenderFaded): the colour is not kept, so none is worked out */
+    "  if (fade < 0.0) { finalColor = vec4(0.0); return; }\n"
     /* the player is never cut out of the scenery: where it hides them, their outline is drawn over
        it instead, a flat, half-dotted colour */
     "  if (silhouette.x > 0.5) {\n"
@@ -83,8 +84,9 @@ static const char *FS =
     "  float glass = step(0.97, alpha)*step(alpha, 0.99);\n"          /* window panes carry alpha 250 */
     "  alpha = mix(alpha, 1.0, glass);\n"
     "  float day = 1.0 - night, up = n.y*0.5 + 0.5;\n"
-    "  float sh = shadowOn > 0.5 ? shadow(fragPos, n) : 1.0;\n"
-    "  vec3 light = vec3(1.0, 0.791, 0.503)*(1.082*day*sh)*max(dot(n, SUN), 0.0)\n"
+    "  float sun = day*max(dot(n, SUN), 0.0);\n"                   /* no sun to shade: at night, or facing away from it */
+    "  float sh = (shadowOn > 0.5 && sun > 0.0) ? shadow(fragPos, n) : 1.0;\n"
+    "  vec3 light = vec3(1.0, 0.791, 0.503)*(1.082*sh*sun)\n"
     "             + vec3(0.392, 0.578, 1.0)*(0.175*day)*max(dot(n, FILL), 0.0)\n"
     "             + vec3(0.231, 0.296, 1.0)*(0.350*night)*max(dot(n, MOON), 0.0)\n"
     "             + mix(vec3(0.0685, 0.195, 0.0252), vec3(0.716, 0.838, 1.0), up)*(0.2546 - 0.1655*night)\n"
@@ -92,7 +94,7 @@ static const char *FS =
     "  vec3 c = base*light + emissive + glass*night*vec3(1.5, 0.867, 0.176);\n"
     "  if (fogOn > 0.5) c = mix(c, mix(vec3(0.479, 0.716, 0.921), vec3(0.0080, 0.0103, 0.0648), night),\n"
     "                           clamp((length(viewPos - fragPos) - 480.0)/1270.0, 0.0, 1.0));\n"
-    "  finalColor = vec4(tone(c), alpha*fragFade); }\n";
+    "  finalColor = vec4(tone(c), alpha*fade); }\n";
 
 static const char *SKY_VS =
     "#version 330\n"
@@ -128,7 +130,7 @@ static const char *SKY_FS =
 
 static Shader lit, sky;
 static bool silhouetteOn;
-static int locRoom, locSil, locFades, locFadePass, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
+static int locRoom, locSil, locFade, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
 static int locSkyNight, locSkyRight, locSkyUp;
 static Material mat, skyMat, starMat;
 static Mesh water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS], dome;
@@ -151,8 +153,8 @@ void RenderInit(void) {
     locShadowOn = GetShaderLocation(lit, "shadowOn");
     locRoom = GetShaderLocation(lit, "roomMode");
     locSil = GetShaderLocation(lit, "silhouette");
-    locFades = GetShaderLocation(lit, "fades");
-    locFadePass = GetShaderLocation(lit, "fadePass");
+    locFade = GetShaderLocation(lit, "fade");
+    SetF(locFade, 1);                               /* how solid: below 1 only for scenery that hides the player */
     sky = LoadShaderFromMemory(SKY_VS, SKY_FS);
     locSkyNight = GetShaderLocation(sky, "night");
     locSkyRight = GetShaderLocation(sky, "camRight");
@@ -164,8 +166,10 @@ void RenderInit(void) {
     starMat = LoadMaterialDefault();
 }
 
+static Vector3 eyeAt;                               /* where the camera is (RenderLit) */
 void RenderLit(Vector3 viewPos, bool world) {
     SetShaderValue(lit, locView, &viewPos, SHADER_UNIFORM_VEC3);
+    eyeAt = viewPos;
     SetF(locNight, world ? nightT : 0);
     SetF(locFog, world ? 1 : 0);
     SetF(locShadowOn, world && shadowReady ? 1 : 0);
@@ -199,12 +203,173 @@ static Mesh Upload(MeshBuf *b) {
 /* The ground, the scenery and the grass are each cut into square chunks, a mesh apiece, so that only
    the chunks the camera can see are sent to the graphics card. A triangle goes to the chunk its
    middle lies in; nothing about the triangles themselves changes. */
-typedef struct { Mesh mesh; Vector3 mid; float r; } Chunk;
-typedef struct { Chunk *c; int n; } Chunked;
+/* A chunk comes in two forms: as it is, and (scenery and grass) plainer, with fewer triangles, which
+   is the one drawn when the whole chunk is further than LOD_DIST from the camera. */
+#define LOD_DIST 130.0f
+#define LOD_DIST_GROUND 80.0f
+#define SKIRT    4.0f                                /* how far a chunk of ground hangs down round its rim */
+typedef struct { Mesh mesh; unsigned ebo; int count; } Lod;  /* count: corners, three to a triangle */
+typedef struct { Lod lod[2]; Vector3 mid; float r; } Chunk;  /* lod[1]: the plainer form, or lod[0] again where there is none */
+typedef struct { Chunk *c; int n; bool plain; float far; } Chunked;     /* plain: lod[1] is a mesh of its own, drawn beyond far */
 static Chunked terrain, scenery, grass;
 static int chunksDrawn, chunksTotal, trisDrawn;
 
-static Chunked UploadChunks(MeshBuf *b, float size, bool objects) {
+/* Scenery that can fade (see RenderFade) is found without looking: inside a chunk the triangles of
+   one object lie side by side, and this table says where. Object i has the runs
+   objRun[objAt[i]] .. objRun[objAt[i + 1] - 1], one for each chunk it reaches into. */
+typedef struct { int obj, chunk, first, count; } ObjRun;     /* first and count are in corners */
+static ObjRun *objRun;
+static int objAt[MAX_OBJ + 2];
+static const MeshBuf *sortBuf;
+static const int *sortCell;
+static int ByCellThenObj(const void *a, const void *b) {
+    int s = *(const int *)a, t = *(const int *)b;
+    if (sortCell[s] != sortCell[t]) return sortCell[s] - sortCell[t];
+    float d = sortBuf->t[s * 9] - sortBuf->t[t * 9];
+    return d < 0 ? -1 : d > 0 ? 1 : s - t;
+}
+static int ByObj(const void *a, const void *b) {
+    const ObjRun *s = a, *t = b;
+    return s->obj != t->obj ? s->obj - t->obj : s->chunk - t->chunk;
+}
+
+/* Triangles that meet at a corner share it: the same place, normal and colour are stored once, and
+   a list of numbers says which three make each triangle. The ground is a grid, where six triangles
+   meet at every corner, so the graphics card has a sixth of the corners to work out. Squeezes the
+   mesh's corners down to the different ones and returns the list (count long). */
+static unsigned *ShareCorners(Mesh *m, int count) {
+    typedef struct { float v[3], n[3]; unsigned char c[4]; } Corner;
+    unsigned *idx = malloc((count ? count : 1) * sizeof(unsigned));
+    int size = 16, used = 0;
+    while (size < count * 2) size *= 2;
+    int *table = malloc(size * sizeof(int));
+    memset(table, -1, size * sizeof(int));
+    for (int i = 0; i < count; i++) {
+        Corner k;
+        memcpy(k.v, m->vertices + i * 3, 12); memcpy(k.n, m->normals + i * 3, 12); memcpy(k.c, m->colors + i * 4, 4);
+        unsigned h = 2166136261u;
+        for (int q = 0; q < (int)sizeof(Corner); q++) h = (h ^ ((const unsigned char *)&k)[q]) * 16777619u;
+        int at = (int)(h & (unsigned)(size - 1));
+        for (;; at = (at + 1) & (size - 1)) {
+            int j = table[at];
+            if (j < 0) break;
+            if (!memcmp(k.v, m->vertices + j * 3, 12) && !memcmp(k.n, m->normals + j * 3, 12) && !memcmp(k.c, m->colors + j * 4, 4)) break;
+        }
+        if (table[at] < 0) {
+            table[at] = used;
+            memcpy(m->vertices + used * 3, k.v, 12); memcpy(m->normals + used * 3, k.n, 12); memcpy(m->colors + used * 4, k.c, 4);
+            used++;
+        }
+        idx[i] = (unsigned)table[at];
+    }
+    free(table);
+    m->vertexCount = used;
+    return idx;
+}
+static void DrawRun(int first, int count) {
+    glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, (const void *)((size_t)first * sizeof(unsigned)));
+}
+
+/* which square of the grid a triangle belongs to: the one the shape it is part of stands in, if it
+   says, or else the one its middle lies in */
+typedef struct { float x0, z0, size; int nx, nz; } Grid;
+static int CellOf(const MeshBuf *b, int t, const Grid *g) {
+    const float *v = b->v + t * 9, *a = b->t + t * 9;
+    bool anchored = a[1] < NO_ANCHOR / 2;
+    float x = anchored ? a[1] : (v[0] + v[3] + v[6]) / 3, z = anchored ? a[2] : (v[2] + v[5] + v[8]) / 3;
+    int cx = (int)((x - g->x0) / g->size), cz = (int)((z - g->z0) / g->size);
+    return (cz < 0 ? 0 : cz >= g->nz ? g->nz - 1 : cz) * g->nx + (cx < 0 ? 0 : cx >= g->nx ? g->nx - 1 : cx);
+}
+/* sorts the triangles of b into the chunks' meshes (form `which`); slot says which chunk a square is */
+static void FillChunks(Chunked *out, int which, const MeshBuf *b, const Grid *g, const int *slot, bool objects) {
+    int tris = b->count / 3, n = 0, runs = 0;
+    int *cell = malloc((tris + 1) * sizeof(int)), *order = malloc((tris + 1) * sizeof(int));
+    for (int t = 0; t < tris; t++) {
+        cell[t] = slot[CellOf(b, t, g)];
+        if (cell[t] < 0) continue;
+        order[n++] = t;
+        out->c[cell[t]].lod[which].mesh.triangleCount++;
+    }
+    for (int k = 0; k < out->n; k++) {
+        Mesh *m = &out->c[k].lod[which].mesh;
+        if (!m->triangleCount) continue;
+        m->vertices = MemAlloc(m->triangleCount * 9 * sizeof(float));
+        m->normals = MemAlloc(m->triangleCount * 9 * sizeof(float));
+        m->colors = MemAlloc(m->triangleCount * 12);
+    }
+    if (objects) {                                  /* each object's triangles together, and a note of where */
+        sortBuf = b; sortCell = cell;
+        qsort(order, n, sizeof(int), ByCellThenObj);
+        objRun = malloc((n + 1) * sizeof(ObjRun));  /* far more than needed; cut to size below */
+    }
+    for (int i = 0; i < n; i++) {                   /* vertexCount doubles as the fill mark */
+        int t = order[i], k = cell[t];
+        Mesh *m = &out->c[k].lod[which].mesh;
+        memcpy(m->vertices + m->vertexCount * 3, b->v + t * 9, 9 * sizeof(float));
+        memcpy(m->normals + m->vertexCount * 3, b->n + t * 9, 9 * sizeof(float));
+        memcpy(m->colors + m->vertexCount * 4, b->c + t * 12, 12);
+        int obj = objects ? (int)b->t[t * 9] : 0;
+        if (obj > 0 && obj <= MAX_OBJ) {
+            if (runs && objRun[runs - 1].obj == obj && objRun[runs - 1].chunk == k) objRun[runs - 1].count += 3;
+            else objRun[runs++] = (ObjRun){ obj, k, m->vertexCount, 3 };
+        }
+        m->vertexCount += 3;
+    }
+    if (objects) {
+        qsort(objRun, runs, sizeof(ObjRun), ByObj);
+        objRun = realloc(objRun, (runs ? runs : 1) * sizeof(ObjRun));
+        for (int i = 0, r = 0; i <= MAX_OBJ + 1; i++) {
+            while (r < runs && objRun[r].obj < i) r++;
+            objAt[i] = r;
+        }
+    }
+    free(cell); free(order);
+}
+/* Where a chunk of ground in one form lies next to one in the other, their rims do not quite meet:
+   one has points along it that the other skips. So every chunk of ground gets a skirt, a strip hanging
+   down from its rim (the edges that only one of its triangles has), coloured and lit like the rim,
+   and whatever shows through a gap is more ground. */
+typedef struct { float a[3], b[3]; int from, to; } Edge;
+static int ByEdge(const void *a, const void *b) { return memcmp(a, b, 6 * sizeof(float)); }
+static void AddSkirt(Mesh *m) {
+    int n = m->vertexCount, rim = 0;
+    Edge *e = malloc((n + 1) * sizeof(Edge));
+    for (int i = 0; i < n; i++) {
+        int j = i - i % 3 + (i + 1) % 3;
+        const float *p = m->vertices + i * 3, *q = m->vertices + j * 3;
+        bool swap = memcmp(p, q, 3 * sizeof(float)) > 0;
+        memcpy(e[i].a, swap ? q : p, 3 * sizeof(float)); memcpy(e[i].b, swap ? p : q, 3 * sizeof(float));
+        e[i].from = i; e[i].to = j;
+    }
+    qsort(e, n, sizeof(Edge), ByEdge);
+    for (int i = 0; i < n; i++) {
+        bool same = (i > 0 && !ByEdge(&e[i], &e[i - 1])) || (i + 1 < n && !ByEdge(&e[i], &e[i + 1]));
+        if (!same) e[rim++] = e[i];
+    }
+    m->vertices = MemRealloc(m->vertices, (n + rim * 6) * 3 * sizeof(float));
+    m->normals = MemRealloc(m->normals, (n + rim * 6) * 3 * sizeof(float));
+    m->colors = MemRealloc(m->colors, (n + rim * 6) * 4);
+    for (int i = 0; i < rim; i++) {
+        static const int FROM[6] = { 0, 1, 1, 0, 1, 0 }, DOWN[6] = { 0, 0, 1, 0, 1, 1 };
+        for (int k = 0; k < 6; k++) {
+            int src = FROM[k] ? e[i].to : e[i].from, at = n + i * 6 + k;
+            memcpy(m->vertices + at * 3, m->vertices + src * 3, 3 * sizeof(float));
+            memcpy(m->normals + at * 3, m->normals + src * 3, 3 * sizeof(float));
+            memcpy(m->colors + at * 4, m->colors + src * 4, 4);
+            if (DOWN[k]) m->vertices[at * 3 + 1] -= SKIRT;
+        }
+    }
+    m->vertexCount = n + rim * 6;
+    m->triangleCount = m->vertexCount / 3;
+    free(e);
+}
+static void FreeBuf(MeshBuf *b) {
+    free(b->v); free(b->n); free(b->c); free(b->t);
+    b->v = b->n = b->t = NULL; b->c = NULL; b->count = b->cap = 0;
+}
+/* b: the triangles as they are; far: the plainer form of the same things, or NULL. objects: note
+   where each object's triangles end up (ObjRun). */
+static Chunked UploadChunks(MeshBuf *b, MeshBuf *far, float size, bool objects, bool skirts) {
     Chunked out = { 0 };
     int tris = b->count / 3;
     if (tris == 0) return out;
@@ -213,82 +378,114 @@ static Chunked UploadChunks(MeshBuf *b, float size, bool objects) {
         x0 = fminf(x0, b->v[i * 3]); x1 = fmaxf(x1, b->v[i * 3]);
         z0 = fminf(z0, b->v[i * 3 + 2]); z1 = fmaxf(z1, b->v[i * 3 + 2]);
     }
-    int nx = (int)((x1 - x0) / size) + 1, nz = (int)((z1 - z0) / size) + 1;
-    int *cell = malloc(tris * sizeof(int)), *count = calloc(nx * nz, sizeof(int)), *slot = malloc(nx * nz * sizeof(int));
+    Grid g = { x0, z0, size, (int)((x1 - x0) / size) + 1, (int)((z1 - z0) / size) + 1 };
+    int *slot = malloc(g.nx * g.nz * sizeof(int));
+    memset(slot, -1, g.nx * g.nz * sizeof(int));
     for (int t = 0; t < tris; t++) {
-        const float *v = b->v + t * 9;
-        int cx = (int)(((v[0] + v[3] + v[6]) / 3 - x0) / size), cz = (int)(((v[2] + v[5] + v[8]) / 3 - z0) / size);
-        cell[t] = (cz < 0 ? 0 : cz >= nz ? nz - 1 : cz) * nx + (cx < 0 ? 0 : cx >= nx ? nx - 1 : cx);
-        count[cell[t]]++;
+        int k = CellOf(b, t, &g);
+        if (slot[k] < 0) slot[k] = out.n++;
     }
-    for (int k = 0; k < nx * nz; k++) if (count[k]) slot[k] = out.n++;
     out.c = calloc(out.n, sizeof(Chunk));
-    for (int k = 0; k < nx * nz; k++) {
-        if (!count[k]) continue;
-        Mesh *m = &out.c[slot[k]].mesh;
-        m->triangleCount = count[k];
-        m->vertices = MemAlloc(count[k] * 9 * sizeof(float));
-        m->normals = MemAlloc(count[k] * 9 * sizeof(float));
-        m->colors = MemAlloc(count[k] * 12);
-        if (objects) m->texcoords = MemAlloc(count[k] * 6 * sizeof(float));
-    }
-    for (int t = 0; t < tris; t++) {                /* vertexCount doubles as the fill mark */
-        Mesh *m = &out.c[slot[cell[t]]].mesh;
-        memcpy(m->vertices + m->vertexCount * 3, b->v + t * 9, 9 * sizeof(float));
-        memcpy(m->normals + m->vertexCount * 3, b->n + t * 9, 9 * sizeof(float));
-        memcpy(m->colors + m->vertexCount * 4, b->c + t * 12, 12);
-        if (objects) memcpy(m->texcoords + m->vertexCount * 2, b->t + t * 6, 6 * sizeof(float));
-        m->vertexCount += 3;
-    }
+    out.plain = far != NULL;
+    out.far = LOD_DIST;
+    if (far) FillChunks(&out, 1, far, &g, slot, false);
+    FillChunks(&out, 0, b, &g, slot, objects);
     for (int k = 0; k < out.n; k++) {
         Chunk *c = &out.c[k];
         Vector3 lo = { 1e30f, 1e30f, 1e30f }, hi = { -1e30f, -1e30f, -1e30f };
-        for (int i = 0; i < c->mesh.vertexCount; i++) {
-            Vector3 p = { c->mesh.vertices[i * 3], c->mesh.vertices[i * 3 + 1], c->mesh.vertices[i * 3 + 2] };
+        for (int i = 0; i < c->lod[0].mesh.vertexCount; i++) {
+            Vector3 p = { c->lod[0].mesh.vertices[i * 3], c->lod[0].mesh.vertices[i * 3 + 1], c->lod[0].mesh.vertices[i * 3 + 2] };
             lo = Vector3Min(lo, p); hi = Vector3Max(hi, p);
         }
         c->mid = Vector3Scale(Vector3Add(lo, hi), 0.5f);
         c->r = Vector3Distance(lo, hi) * 0.5f;
-        UploadMesh(&c->mesh, false);
-        MemFree(c->mesh.vertices); MemFree(c->mesh.normals); MemFree(c->mesh.colors); MemFree(c->mesh.texcoords);     /* the GPU has it now */
-        c->mesh.vertices = c->mesh.normals = c->mesh.texcoords = NULL; c->mesh.colors = NULL;
+        for (int w = 0; w < (far ? 2 : 1); w++) {
+            Lod *l = &c->lod[w];
+            if (skirts && l->mesh.vertexCount) AddSkirt(&l->mesh);
+            l->count = l->mesh.vertexCount;
+            if (!l->count) continue;
+            unsigned *idx = ShareCorners(&l->mesh, l->count);
+            UploadMesh(&l->mesh, false);
+            rlEnableVertexArray(l->mesh.vaoId);
+            glGenBuffers(1, &l->ebo);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, l->ebo);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(l->count * sizeof(unsigned)), idx, GL_STATIC_DRAW);
+            rlDisableVertexArray();
+            free(idx);
+            MemFree(l->mesh.vertices); MemFree(l->mesh.normals); MemFree(l->mesh.colors);     /* the GPU has it now */
+            l->mesh.vertices = l->mesh.normals = NULL; l->mesh.colors = NULL;
+        }
+        if (!far) c->lod[1] = c->lod[0];
     }
-    free(cell); free(count); free(slot);
-    free(b->v); free(b->n); free(b->c); free(b->t);
-    b->v = b->n = b->t = NULL; b->c = NULL; b->count = b->cap = 0;
+    free(slot);
+    FreeBuf(b);
+    if (far) FreeBuf(far);
     return out;
 }
 
-/* Draws the chunks in view (or all of them). raylib's DrawMesh sets the shader up afresh on every
-   call, which adds up over a hundred chunks; so it draws the first one, and the rest reuse what it
-   left in the shader and only swap the vertex array. */
-enum { CHUNKS_SEEN, CHUNKS_ALL, CHUNKS_NEAR };      /* in view; every one; in view and around the player */
-static void DrawChunks(const Chunked *set, int all) {
-    bool first = true;
-    for (int k = 0; k < set->n; k++) {
+/* raylib's DrawMesh sets the shader up afresh on every call, which adds up over a hundred chunks. So
+   it is called once, on a mesh with nothing in it, and what it left in the shader is reused: after
+   that a chunk, or a part of one, costs no more than swapping the vertex array. */
+static void ChunksBegin(const Chunked *set) {
+    Mesh none = set->c[0].lod[0].mesh;
+    none.vertexCount = none.triangleCount = 0;
+    DrawMesh(none, mat, MatrixIdentity());
+    rlEnableShader(lit.id);
+}
+static void ChunksEnd(void) { rlDisableVertexArray(); rlDisableShader(); }
+
+/* the runs of the objects fading now, in the order they lie in the chunks (see RenderFade) */
+#define FADE_RUNS 96
+static ObjRun fadeRun[FADE_RUNS];
+static float fadeRunAlpha[FADE_RUNS];
+static int fadeRuns;
+
+static bool ChunkFar(const Chunked *set, const Chunk *c) { return Vector3Distance(c->mid, eyeAt) - c->r > set->far; }
+
+/* Draws the chunks in view (or all of them, as they are); with gaps, the fading objects are left out of them. */
+static void DrawChunks(const Chunked *set, bool all, bool gaps) {
+    if (set->n == 0) return;
+    ChunksBegin(set);
+    /* nearest first, so that what is in front is there to hide what lies behind before that is lit */
+    static int order[1024];
+    static float far[1024];
+    int n = 0;
+    for (int k = 0; k < set->n && n < 1024; k++) {
         const Chunk *c = &set->c[k];
-        if (all == CHUNKS_NEAR) {
-            if (hypotf(c->mid.x - G.player.x, c->mid.z - G.player.z) > c->r + 45 || !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
-        } else {
-            chunksTotal++;
-            if (!all && !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
-            chunksDrawn++;
-            trisDrawn += c->mesh.triangleCount;
-        }
-        if (first) {
-            DrawMesh(c->mesh, mat, MatrixIdentity());
-            rlEnableShader(lit.id);
-            first = false;
-        } else {
-            rlEnableVertexArray(c->mesh.vaoId);
-            rlDrawVertexArray(0, c->mesh.vertexCount);
-        }
+        chunksTotal++;
+        if (!all && !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
+        float d = all ? 0 : Vector3DistanceSqr(c->mid, eyeAt);
+        int at = n++;
+        for (; at > 0 && far[at - 1] > d; at--) { far[at] = far[at - 1]; order[at] = order[at - 1]; }
+        far[at] = d; order[at] = k;
     }
-    if (!first) { rlDisableVertexArray(); rlDisableShader(); }
+    for (int j = 0; j < n; j++) {
+        int k = order[j];
+        const Chunk *c = &set->c[k];
+        bool plain = !all && ChunkFar(set, c);
+        const Lod *l = &c->lod[plain];
+        chunksDrawn++;
+        trisDrawn += l->count / 3;
+        if (!l->count) continue;
+        rlEnableVertexArray(l->mesh.vaoId);
+        int at = 0;
+        for (int i = 0; gaps && !plain && i < fadeRuns; i++) {
+            if (fadeRun[i].chunk != k) continue;
+            if (fadeRun[i].first > at) DrawRun(at, fadeRun[i].first - at);
+            at = fadeRun[i].first + fadeRun[i].count;
+        }
+        if (l->count > at) DrawRun(at, l->count - at);
+    }
+    ChunksEnd();
 }
 
 static void UnloadChunks(Chunked *set) {
-    for (int k = 0; k < set->n; k++) UnloadMesh(set->c[k].mesh);
+    for (int k = 0; k < set->n; k++)
+        for (int w = 0; w < (set->plain ? 2 : 1); w++) {
+            Lod *l = &set->c[k].lod[w];
+            if (l->count) { glDeleteBuffers(1, &l->ebo); UnloadMesh(l->mesh); }
+        }
+    if (set == &scenery) { free(objRun); objRun = NULL; }
     free(set->c);
     set->c = NULL; set->n = 0;
 }
@@ -298,6 +495,12 @@ static void BakeShadows(void) {
     shadowFbo = rlLoadFramebuffer();
     rlEnableFramebuffer(shadowFbo);
     shadowTex = rlLoadTextureDepth(SHADOW_RES, SHADOW_RES, false);
+    glBindTexture(GL_TEXTURE_2D, shadowTex);        /* looked up as "is this nearer the sun than what is stored?", blended */
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindTexture(GL_TEXTURE_2D, 0);
     rlFramebufferAttach(shadowFbo, shadowTex, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
     bool ok = rlFramebufferComplete(shadowFbo);
     rlDisableFramebuffer();
@@ -316,8 +519,8 @@ static void BakeShadows(void) {
     rlDisableBackfaceCulling();
     RenderLit(sun.position, false);
     SetF(locMesh, 1);
-    DrawChunks(&terrain, true);
-    DrawChunks(&scenery, true);
+    DrawChunks(&terrain, true, false);
+    DrawChunks(&scenery, true, false);
     SetF(locMesh, 0);
     EndMode3D();
     EndTextureMode();
@@ -331,9 +534,12 @@ void RenderLoadScene(void) {
     loaded = true;
     SceneGenerate(NULL);
     TraceLog(LOG_INFO, "RENDER: terrain %d, scenery %d, grass %d triangles", SCENE.terrain.count / 3, SCENE.scenery.count / 3, SCENE.grass.count / 3);
-    terrain = UploadChunks(&SCENE.terrain, 120, false);     /* the ground is plain: bigger chunks, fewer of them */
-    scenery = UploadChunks(&SCENE.scenery, 60, true);      /* one screen of the map */
-    grass = UploadChunks(&SCENE.grass, 60, false);
+    terrain = UploadChunks(&SCENE.terrain, &SCENE.terrainFar, 120, false, true);     /* the ground is plain: bigger chunks, fewer of them */
+    scenery = UploadChunks(&SCENE.scenery, &SCENE.sceneryFar, 60, true, false);      /* one screen of the map */
+    grass = UploadChunks(&SCENE.grass, &SCENE.grassFar, 60, false, false);
+    /* The ground changes form sooner. Its far form looks the same from much nearer, and it is where
+       the saving is: far-off ground is a sheet of triangles thinner than a pixel, the dearest kind to fill. */
+    terrain.far = LOD_DIST_GROUND;
     TraceLog(LOG_INFO, "RENDER: chunks: terrain %d, scenery %d, grass %d", terrain.n, scenery.n, grass.n);
     water = Upload(&SCENE.water);
     stars = Upload(&SCENE.stars);
@@ -472,13 +678,6 @@ void RenderRoom(int building) {
 /* Between RenderSilhouette(true) and (false) the lit shader paints a flat, half-dotted colour, and
    only where something already drawn is in front: draw the player there before drawing them
    properly, and they show through walls and trees as an outline. */
-#ifdef __APPLE__
-#define GL_SILENCE_DEPRECATION
-#include <OpenGL/gl3.h>
-#else
-#include "external/glad.h"
-#endif
-
 void RenderSilhouette(bool on) {
     rlDrawRenderBatchActive();                      /* what was drawn so far keeps the state it was drawn in */
     float n = (float)rlGetCullDistanceNear(), f = (float)rlGetCullDistanceFar();
@@ -494,7 +693,7 @@ void RenderSilhouette(bool on) {
 #define FADE_TO    0.30f                            /* how solid a fully faded object still is */
 static float objFade[MAX_OBJ];                      /* 0 solid .. 1 fully faded */
 static float fadeList[FADE_SLOTS * 2];              /* (number, opacity) of the objects fading now */
-static int fadeCount;
+static int fadeCount;                               /* fadeRun (above) lists their triangles */
 
 /* does the line of sight, from the eye to just short of the player's chest, pass through object o? */
 static bool ObjHides(const SceneObj *o, Vector3 eye, Vector3 chest) {
@@ -538,29 +737,52 @@ void RenderFade(Vector3 eye, float dt) {
         float e = f * f * (3 - 2 * f);
         fadeList[at * 2] = (float)i; fadeList[at * 2 + 1] = 1 - e * (1 - FADE_TO);
     }
-    for (int k = fadeCount; k < FADE_SLOTS; k++) { fadeList[k * 2] = -1; fadeList[k * 2 + 1] = 1; }
-    SetShaderValueV(lit, locFades, fadeList, SHADER_UNIFORM_VEC2, FADE_SLOTS);
+    /* where their triangles are, sorted by chunk and place in it for DrawChunks to step over */
+    fadeRuns = 0;
+    for (int k = 0; k < fadeCount && objRun; k++) {
+        int i = (int)fadeList[k * 2];
+        if (fadeRuns + objAt[i + 1] - objAt[i] > FADE_RUNS) continue;          /* no room: it stays solid */
+        for (int r = objAt[i]; r < objAt[i + 1]; r++) {
+            int at = fadeRuns++;
+            for (; at > 0 && (fadeRun[at - 1].chunk > objRun[r].chunk ||
+                              (fadeRun[at - 1].chunk == objRun[r].chunk && fadeRun[at - 1].first > objRun[r].first)); at--) {
+                fadeRun[at] = fadeRun[at - 1]; fadeRunAlpha[at] = fadeRunAlpha[at - 1];
+            }
+            fadeRun[at] = objRun[r]; fadeRunAlpha[at] = fadeList[k * 2 + 1];
+        }
+    }
 }
 
 /* The fading objects, drawn over the player with real transparency once everything solid is there.
    First only their depth, then their colour where it is the nearest of them: so an object shows as
    one veil, not as every wall and branch of it laid over one another. */
+static void DrawFadeRuns(bool colour) {
+    for (int i = 0; i < fadeRuns; i++) {
+        if (ChunkFar(&scenery, &scenery.c[fadeRun[i].chunk])) continue;      /* drawn whole, in its plain form */
+        if (colour) rlSetUniform(locFade, &fadeRunAlpha[i], SHADER_UNIFORM_FLOAT, 1);
+        rlEnableVertexArray(scenery.c[fadeRun[i].chunk].lod[0].mesh.vaoId);
+        DrawRun(fadeRun[i].first, fadeRun[i].count);
+    }
+}
 void RenderFaded(void) {
-    if (!loaded || fadeCount == 0) return;
+    if (!loaded || fadeRuns == 0) return;
     rlDrawRenderBatchActive();
     SetF(locMesh, 1);
-    SetF(locFadePass, 2);
     rlEnableBackfaceCulling();
+    ChunksBegin(&scenery);
     glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    DrawChunks(&scenery, CHUNKS_NEAR);
+    float depthOnly = -1;
+    rlSetUniform(locFade, &depthOnly, SHADER_UNIFORM_FLOAT, 1);
+    DrawFadeRuns(false);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDepthFunc(GL_EQUAL);
     rlDisableDepthMask();
-    DrawChunks(&scenery, CHUNKS_NEAR);
+    DrawFadeRuns(true);
+    ChunksEnd();
     rlEnableDepthMask();
     glDepthFunc(GL_LEQUAL);
     rlDisableBackfaceCulling();
-    SetF(locFadePass, 0);
+    SetF(locFade, 1);
     SetF(locMesh, 0);
 }
 
@@ -569,14 +791,12 @@ void RenderWorld(float t) {
     if (!loaded) return;
     chunksDrawn = chunksTotal = trisDrawn = 0;
     SetF(locMesh, 1);
-    DrawChunks(&terrain, false);
+    DrawChunks(&terrain, false, false);
     /* only outer faces are drawn, so a camera that ends up inside a house looks straight out of it */
-    SetF(locFadePass, fadeCount ? 1 : 0);                      /* objects that are fading wait for RenderFaded */
     rlEnableBackfaceCulling();
-    DrawChunks(&scenery, false);
+    DrawChunks(&scenery, false, true);                         /* objects that are fading wait for RenderFaded */
     rlDisableBackfaceCulling();
-    SetF(locFadePass, 0);
-    DrawChunks(&grass, false);
+    DrawChunks(&grass, false, false);
     SetF(locFog, 0);
     SetF(locShadowOn, 0);
     SetEmissive(0.479f * 0.32f * (1 - nightT), 0.578f * 0.32f * (1 - nightT), 0.807f * 0.32f * (1 - nightT));
@@ -684,4 +904,5 @@ bool RenderSees(float x, float y, float z, float r) {
 }
 
 /* how much of the valley the last frame drew (for --bench) */
+int RenderFading(void) { return fadeRuns ? fadeCount : 0; }
 void RenderStats(int *chunks, int *of, int *tris) { *chunks = chunksDrawn; *of = chunksTotal; *tris = trisDrawn; }

@@ -210,13 +210,17 @@ void DrawActors(float t);
 void DrawPlayer(void);                                         /* just the player and what they carry */
 
 /* ---------- scene.c: builds the valley's geometry in memory (no drawing, so it also runs headless) ---------- */
-typedef struct { float *v, *n, *t; unsigned char *c; int count, cap; } MeshBuf;      /* t: object number of each vertex (scenery) */
+/* t, three numbers to a vertex: its object's number (scenery), and where the shape it belongs to
+   stands (x, z), or NO_ANCHOR */
+typedef struct { float *v, *n, *t; unsigned char *c; int count, cap; } MeshBuf;
+#define NO_ANCHOR 1e30f
 /* A building, a tower or a tree: something that fades out as a whole when it gets between the
    camera and the player. Scenery vertices carry its number; 0 is everything that never fades. */
 #define MAX_OBJ 8192
 typedef struct { float lo[3], hi[3]; bool round; } SceneObj;   /* its box; round: an upright cylinder in that box (trees) */
 #define NUM_CLOUDS 22
 typedef struct {
+    MeshBuf terrainFar, sceneryFar, grassFar;                  /* the same again with fewer triangles, for far off */
     MeshBuf terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS];
     float cloudX[NUM_CLOUDS], cloudY[NUM_CLOUDS], cloudZ[NUM_CLOUDS], cloudV[NUM_CLOUDS];
     Vector3 smoke[3];
@@ -241,6 +245,7 @@ bool  RenderBakeBegin(int slot);                              /* true: draw the 
 void  RenderBakeEnd(void);
 bool  RenderBaked(int slot);                                  /* draws a recorded shape; false if there is none */
 void  RenderStats(int *chunks, int *of, int *tris);            /* how much of the valley the last frame drew */
+int   RenderFading(void);                                    /* how many objects are faded just now */
 void  RenderSetView(Camera3D cam);                            /* the camera this frame is drawn from */
 bool  RenderSees(float x, float y, float z, float r);         /* could a ball of radius r there be on screen? */
 void  RenderFade(Vector3 eye, float dt);                      /* works out which objects hide the player; dt < 0 fades at once */
