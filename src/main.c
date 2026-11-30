@@ -205,7 +205,9 @@ static void DrawHud(Camera3D cam) {
     }
 
     /* the controls, on a dark strip so they read against grass and sky; two lines when one will not fit */
-    if (!showMap) {                        /* the map has its own caption down here */
+    static bool played = false;            /* the controls are only shown until the player first walks */
+    if (G.intro >= 1 && G.player.moving) played = true;
+    if (!showMap && !played) {             /* the map has its own caption down here */
         const char *help1 = "Arrows / WASD walk and turn   Mouse look when standing still   Walk up to things to use them";
         const char *help2 = "Shift run   Q drop   Tab map   I items   F fullscreen   R restart";
         const char *both = TextFormat("%s   %s", help1, help2);
