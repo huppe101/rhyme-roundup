@@ -201,11 +201,12 @@ void GameMovePlayer(float dx, float dz) {
             x = x < -lx ? -lx : x > lx ? lx : x;
             z = z < -lz ? -lz : z > lz ? lz : z;
         }
-    } else {                                               /* the map's edge, and the river along the south */
-        float lim = WORLD_W / 2 - 3;
-        if (x < -lim) x = -lim;
-        if (x > lim) x = lim;
+    } else {                                               /* the edges of the valley */
+        float west = (float)WorldWestX(z) + 1;             /* a bank west and north, rivers east and south */
+        if (x < west) x = west;
         if (z < -WORLD_D / 2 + 3) z = -WORLD_D / 2 + 3;
+        float east = (float)WorldEastX(z) - 11;
+        if (x > east) x = east;
         float south = (float)WorldRiverZ(x) - 11;
         if (z > south) z = south;
     }

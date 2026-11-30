@@ -5,8 +5,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
 static RenderTexture2D icons[NUM_QUESTS];
+
+/* Fullscreen is a borderless window the size of the screen. On a Mac that alone leaves the menu
+   bar strip (beside the camera notch) on top of the picture, so the menu bar and Dock are hidden
+   and the window is lifted above them for as long as the game fills the screen. */
+static void ToggleFull(void) {
+    ToggleBorderlessWindowed();
+#ifdef __APPLE__
+    bool full = IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE);
+    id app = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+    /* NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar */
+    ((void (*)(id, SEL, unsigned long))objc_msgSend)(app, sel_registerName("setPresentationOptions:"), full ? (1UL << 1) | (1UL << 3) : 0UL);
+    id win = (id)GetWindowHandle();
+    if (win) ((void (*)(id, SEL, long))objc_msgSend)(win, sel_registerName("setLevel:"), full ? 25 : 0);   /* just above the menu bar */
+#endif
+}
 /* Arrow keys or WASD walk and turn; walking up to something uses it. The camera stays behind the
    player's back, except that while standing still the mouse looks around. */
 #define CAM_ELEV 0.40f
@@ -96,6 +115,12 @@ static void DrawMap(void) {
                 DrawRectangle((int)(ox + c * CELL * k), (int)(oy + r * CELL * k), (int)(CELL * k) + 1, (int)(CELL * k) + 1, (Color){ 70, 110, 120, 255 });
     for (float x = -WORLD_W / 2; x < WORLD_W / 2; x += 6)
         DrawLineEx((Vector2){ MX(x), MY((float)WorldRiverZ(x)) }, (Vector2){ MX(x + 6), MY((float)WorldRiverZ(x + 6)) }, 16 * k, (Color){ 90, 155, 220, 255 });
+    for (float z = -WORLD_D / 2; z < WORLD_D / 2 - 12; z += 6) {       /* the east river, drawn just inside the edge */
+        float xa = (float)WorldEastX(z) - 15, xb = (float)WorldEastX(z + 6) - 15;
+        DrawLineEx((Vector2){ MX(xa), MY(z) }, (Vector2){ MX(xb), MY(z + 6) }, 12 * k, (Color){ 90, 155, 220, 255 });
+    }
+    DrawRectangle((int)ox, (int)oy, (int)(3 * k) + 1, (int)h, (Color){ 140, 130, 120, 255 });       /* the bank west and north */
+    DrawRectangle((int)ox, (int)oy, (int)w, (int)(3 * k) + 1, (Color){ 140, 130, 120, 255 });
     for (int i = 0; i < NUM_WPATHS; i++)
         for (int j = 0; j < WPATHS[i].n - 1; j++)
             DrawLineEx((Vector2){ MX((float)WPATHS[i].p[j].x), MY((float)WPATHS[i].p[j].z) },
@@ -179,10 +204,17 @@ static void DrawHud(Camera3D cam) {
         DrawText("empty", (int)slot.x + 36, (int)slot.y + 52, 18, GRAY);
     }
 
-    const char *help = "Arrows / WASD walk and turn   Mouse look when standing still   Walk up to things to use them   Shift run   Q drop   Tab map   I items   F fullscreen   R restart";
-    int hs = 14;
-    while (hs > 8 && MeasureText(help, hs) > sw - 170) hs--;       /* keep clear of the carry slot on narrow screens */
-    DrawText(help, 16, sh - 24, hs, (Color){ 255, 255, 255, 190 });
+    /* the controls, on a dark strip so they read against grass and sky; two lines when one will not fit */
+    if (!showMap) {                        /* the map has its own caption down here */
+        const char *help1 = "Arrows / WASD walk and turn   Mouse look when standing still   Walk up to things to use them";
+        const char *help2 = "Shift run   Q drop   Tab map   I items   F fullscreen   R restart";
+        const char *both = TextFormat("%s   %s", help1, help2);
+        bool oneLine = MeasureText(both, 16) <= sw - 180;
+        int lines = oneLine ? 1 : 2, top = sh - 20 - lines * 22;
+        DrawRectangleRounded((Rectangle){ 10, top - 6.0f, (oneLine ? MeasureText(both, 16) : MeasureText(help1, 16)) + 24.0f, lines * 22 + 8.0f }, 0.3f, 6, (Color){ 0, 0, 0, 120 });
+        DrawText(oneLine ? both : help1, 22, top, 16, RAYWHITE);
+        if (!oneLine) DrawText(help2, 22, top + 22, 16, RAYWHITE);
+    }
 
     if (showList) DrawChecklist();
     if (showMap) DrawMap();
@@ -260,7 +292,7 @@ static void HandleInput(float dt) {
     if (G.intro < 1) {                     /* the opening flight plays by itself; Space, Enter or a click skips it */
         G.player.moving = false;
         if (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER) || IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) GameEndIntro();
-        if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
+        if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleFull();
         return;
     }
     if (confirmRestart) {                  /* the game is paused while the question is up */
@@ -304,7 +336,7 @@ static void HandleInput(float dt) {
     autoLast = t;
     if (IsKeyPressed(KEY_TAB)) showMap = !showMap;
     if (IsKeyPressed(KEY_I)) showList = !showList;
-    if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
+    if (IsKeyPressed(KEY_F) || IsKeyPressed(KEY_F11)) ToggleFull();
     if (IsKeyPressed(KEY_R)) {
         if (G.won) Restart();          /* nothing to lose once the game is finished */
         else confirmRestart = true;
@@ -512,6 +544,12 @@ static int SelfTest(void) {
     return 0;
 }
 
+/* make sure the GPU has really finished, by reading a pixel back */
+static void glFinishCompat(void) {
+    unsigned char *px = rlReadScreenPixels(1, 1);
+    RL_FREE(px);
+}
+
 /* The goose's honk, made from scratch: a nasal two-note "ho-onk" built from a few harmonics. */
 static Sound MakeHonk(void) {
     const int rate = 22050, n = (int)(rate * 0.46f);
@@ -544,9 +582,11 @@ int main(int argc, char **argv) {
     bool startFull = argc > 1 && strcmp(argv[1], "--fullscreen") == 0;
     bool iconMode = argc > 2 && strcmp(argv[1], "--icon") == 0;
 
-    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT | (iconMode ? FLAG_WINDOW_HIDDEN : 0));
+    /* --bench [fullscreen]: time a few hundred frames at several places with no frame cap, then quit */
+    bool bench = argc > 1 && strcmp(argv[1], "--bench") == 0;
+    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | (bench ? 0 : FLAG_VSYNC_HINT) | (iconMode ? FLAG_WINDOW_HIDDEN : 0));
     InitWindow(1280, 720, "Rhyme Roundup");
-    SetTargetFPS(60);
+    SetTargetFPS(bench ? 0 : 60);
     SetExitKey(KEY_NULL);                  /* Esc does nothing; close the window (or Cmd+Q) to quit */
     RenderInit();
     BuildIcons();
@@ -569,6 +609,7 @@ int main(int argc, char **argv) {
         if (strcmp(mode, "talk") == 0) GameAction();
         if (strcmp(mode, "carry") == 0) { G.items[14].state = ITEM_HELD; G.player.held = 14; GameAction(); }
         GameUpdate(0.5f);
+        if (strcmp(mode, "full") == 0) { ToggleFull(); for (int i = 0; i < 20; i++) RenderFrame(-1); }   /* picture of the fullscreen layout */
         for (int i = 0; i < 4; i++) RenderFrame(-1);
         Image img = LoadImageFromScreen();
         ExportImage(img, argv[2]);
@@ -577,7 +618,24 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    if (startFull) ToggleBorderlessWindowed();
+    if (bench) {
+        static const float AT[5][3] = { { 0, 144, 0 }, { 0, 20, 0 }, { 180, 40, 10 }, { -150, -20, -90 }, { 0, -90, 180 } };
+        if (argc > 2) { ToggleFull(); for (int i = 0; i < 20; i++) RenderFrame(-1); }
+        printf("window %dx%d, drawn at %dx%d\n", GetScreenWidth(), GetScreenHeight(), GetRenderWidth(), GetRenderHeight());
+        for (int k = 0; k < 5; k++) {
+            G.player.x = AT[k][0]; G.player.z = AT[k][1]; G.player.facing = PI - AT[k][2] * DEG2RAD;
+            for (int i = 0; i < 10; i++) RenderFrame(-1);
+            rlDrawRenderBatchActive(); glFinishCompat();
+            double t0 = GetTime();
+            for (int i = 0; i < 200; i++) RenderFrame(-1);
+            glFinishCompat();
+            double ms = (GetTime() - t0) * 1000 / 200;
+            printf("at (%4.0f, %4.0f): %.2f ms per frame, %.0f fps\n", AT[k][0], AT[k][1], ms, 1000 / ms);
+        }
+        CloseWindow();
+        return 0;
+    }
+    if (startFull) ToggleFull();
     InitAudioDevice();
     Sound honk = MakeHonk();
     G.intro = 0;                           /* arrive by goose */

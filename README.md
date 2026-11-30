@@ -33,7 +33,8 @@ There are no model, texture or sound files (the goose's honk is synthesised). Ev
 is assembled in code from basic shapes. The world is Nursery Valley: a 7 x 5
 grid of "screens" (A1 to G5) joined into one walkable valley, with a castle
 and four walled homes in the middle, Banbury Cross at the centre, the shoe
-house in the east, the crooked house in the west, a river along the south and
+house in the east, the crooked house in the west, a low bank to the west and north,
+a river down the east side joining the river along the south, and
 three screens in the north-east where it is always night. The valley (ground,
 mountains, river, trees, grass and all buildings) is generated once at
 start-up and baked into a few meshes, and the item pictures in the

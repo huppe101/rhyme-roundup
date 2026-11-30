@@ -509,7 +509,22 @@ static bool InMap(double x, double z) { return fabs(x) < W / 2 && fabs(z) < D / 
 
 #define TREE_TALL 1.3                     /* trees are stretched upwards by this much; their footprint is unchanged */
 
+/* Trees are still worked out where a river or a cliff face now is, so that every other plant keeps
+   its place, and then taken away again. */
+static bool OnBank(double x, double z) {
+    double n = WorldBankN(x, z);
+    return n > -.5 && n < 1.5;
+}
+static int markV, markS, markT;
+static void TreeBegin(void) { markV = SCENE.scenery.count; markS = NUM_SOLIDS; markT = NUM_TREES; }
+static bool NoPlants(double x, double z) {
+    return WorldWater(x, z) < 12 || OnBank(x, z);
+}
+static void TreeEnd(double x, double z) {
+    if (NoPlants(x, z)) { SCENE.scenery.count = markV; NUM_SOLIDS = markS; NUM_TREES = markT; }
+}
 static void Pine(double x, double z, double s) {
+    TreeBegin();
     static const double T[4][3] = { { 3, 2.9, 3.6 }, { 4.9, 2.35, 3.2 }, { 6.6, 1.8, 2.8 }, { 8.1, 1.2, 2.3 } };
     double y = H(x, z);
     Hex g = Jit(0x23803a, .05);
@@ -523,8 +538,10 @@ static void Pine(double x, double z, double s) {
     }
     AddI(K_SPH, x, y + 9.3 * v, z, .3 * s, .4 * v, .3 * s, 0, 0x2f9a40, 0, 0);
     if (InMap(x, z)) { SolidCircle(x, z, .6 * s); TreeAdd(x, z, s); }
+    TreeEnd(x, z);
 }
 static void Round(double x, double z, double s, Hex col) {
+    TreeBegin();
     const double v = s * TREE_TALL, lift = 3.4 * (v - s);     /* a longer trunk carries the same crown higher */
     double y = H(x, z);
     AddI(K_CYL, x, y + 1.7 * v, z, .42 * s, 3.4 * v, .42 * s, 0, 0x7a4a26, 0, 0);
@@ -548,6 +565,7 @@ static void Round(double x, double z, double s, Hex col) {
     c = Jit(col, .04);
     AddI(K_ICO, px, y + 6.6 * s, pz, 1.7 * s, 1.4 * s, 1.7 * s, 0, c, 0, 0);
     if (InMap(x, z)) { SolidCircle(x, z, .6 * s); TreeAdd(x, z, s); }
+    TreeEnd(x, z);
 }
 static void Rock(double x, double z, double s, Hex col) {
     double sx = s * R(.9, 1.4);
@@ -1164,6 +1182,30 @@ static void BuildLandmarks(void) {
     }
 }
 
+/* Boulders in the rivers and at the water's edge, in clumps. They lie beyond the banks the player
+   can reach, and are made last so that nothing else moves. */
+static void RiverRock(double x, double z, double s) {
+    double sx = s * R(.9, 1.4), sy = s * R(.6, 1), sz = s * R(.9, 1.3), ry = R(0, 3), rx = R(-.3, .3);
+    Hex c = Jit(Rnd() < .5 ? 0x9a9aa6 : 0x8c8c9a, .06);
+    AddI(K_ROCK, x, fmax(H(x, z) + s * .3, WATER_Y - s * .12), z, sx, sy, sz, ry, c, rx, 0);
+}
+static void BuildRiverRocks(void) {
+    B = &SCENE.scenery;
+    for (int river = 0; river < 2; river++)
+        for (int i = 0; i < (river ? 44 : 72); i++) {
+            double u = river ? R(-228, 128) : R(-320, 330);    /* along the river */
+            double v = R(-10.5, 10.5);                         /* across it */
+            int n = 1 + (int)floor(R(0, 3.99));
+            for (int k = 0; k < n; k++) {
+                double uu = u + R(-2.5, 2.5) * k, vv = v + R(-2, 2) * k;
+                if (fabs(vv) > 10.8) continue;
+                double s = fabs(vv) > 8 ? R(.5, 1.5) : R(.6, 1.9);
+                if (river) RiverRock(WorldEastX(uu) + vv, uu, s);
+                else RiverRock(uu, WorldRiverZ(uu) + vv, s);
+            }
+        }
+}
+
 /* ---- trees and ground cover ---- */
 
 static bool Free(double x, double z, double pad) {
@@ -1209,7 +1251,7 @@ static bool FreeQ(double x, double z) {
     return true;
 }
 static bool OkSpot(double x, double z, double pd) {
-    return FreeQ(x, z) && WorldPathDist(x, z) > pd && fabs(z - WorldRiverZ(x)) > 11.5 && H(x, z) < 30;
+    return FreeQ(x, z) && WorldPathDist(x, z) > pd && WorldWater(x, z) > 11.5 && H(x, z) < 30 && !OnBank(x, z);
 }
 
 static void BuildPlants(void) {
@@ -1329,7 +1371,7 @@ static void BuildPlants(void) {
         double side = Rnd() < .5 ? -1 : 1;
         double off = p->w + R(-.2, .5);
         double x = a.x + dx * t - dz / L * off * side, z = a.z + dz * t + dx / L * off * side;
-        if (fabs(z - WorldRiverZ(x)) < 11 || !FreeQ(x, z)) continue;
+        if (WorldWater(x, z) < 11 || !FreeQ(x, z)) continue;
         double sx = R(.15, .35);
         double sy = R(.08, .16);
         double sz = R(.15, .35);
@@ -1614,8 +1656,8 @@ static void BuildSky(void) {
 /* ---- terrain ---- */
 
 typedef struct { float h, n[3]; unsigned char c[3]; } TV;
-static double COL[9][3];
-enum { C_GRASSA, C_GRASSB, C_DARK, C_WARM, C_ROCK, C_SNOW, C_SAND, C_BED, C_PATH };
+static double COL[10][3];
+enum { C_GRASSA, C_GRASSB, C_DARK, C_WARM, C_ROCK, C_SNOW, C_SAND, C_BED, C_PATH, C_CLIFF };
 static void Lerp(double *c, const double *to, double t) { for (int i = 0; i < 3; i++) c[i] += (to[i] - c[i]) * t; }
 
 static void TerrainColor(double x, double z, double h, double hx, double hz, double c[3]) {
@@ -1627,7 +1669,9 @@ static void TerrainColor(double x, double z, double h, double hx, double hz, dou
     double out = fmax(fmax(fabs(x) - W / 2, -D / 2 - z), 0);
     Lerp(c, COL[C_ROCK], SStep(22, 40, h) * SStep(-5, 40, out));
     Lerp(c, COL[C_SNOW], SStep(54, 64, h));
-    double dz = fabs(z - WorldRiverZ(x));
+    /* bare stone on the face of the bank: its foot and its lip are one grid row apart */
+    Lerp(c, COL[C_CLIFF], 1 - SStep(.6, 1.4, fabs(WorldBankN(x, z) - .5)));
+    double dz = WorldWater(x, z);
     Lerp(c, COL[C_SAND], SStep(12, 9, dz));
     Lerp(c, COL[C_BED], SStep(6, 4, dz));
     if (fabs(x) < W / 2 + 10 && z > -D / 2 - 10 && z < D / 2 + 20) Lerp(c, COL[C_PATH], SStep(.6, -.6, WorldPathDist(x, z)));
@@ -1693,8 +1737,8 @@ static void BuildGrid(double x0, double x1, double z0, double z1, double step, b
     free(tv);
 }
 static void BuildTerrain(const char *dumpDir) {
-    static const Hex HEX[9] = { 0x3fa832, 0x8ed449, 0x2a7d2c, 0xb6d44a, 0x8892c8, 0xf6f8ff, 0xe2cc94, 0x3a6a96, 0xe4c88c };
-    for (int i = 0; i < 9; i++) {
+    static const Hex HEX[10] = { 0x3fa832, 0x8ed449, 0x2a7d2c, 0xb6d44a, 0x8892c8, 0xf6f8ff, 0xe2cc94, 0x3a6a96, 0xe4c88c, 0x9a8f86 };
+    for (int i = 0; i < 10; i++) {
         COL[i][0] = S2L(((HEX[i] >> 16) & 255) / 255.0); COL[i][1] = S2L(((HEX[i] >> 8) & 255) / 255.0); COL[i][2] = S2L((HEX[i] & 255) / 255.0);
     }
     B = &SCENE.terrain;
@@ -1707,6 +1751,13 @@ static void BuildTerrain(const char *dumpDir) {
         double xa = -680 + 1360.0 * i / 240, xb = -680 + 1360.0 * (i + 1) / 240, za = WorldRiverZ(xa), zb = WorldRiverZ(xb);
         V(xa, WATER_Y, za - 10, 0, 1, 0); V(xa, WATER_Y, za + 10, 0, 1, 0); V(xb, WATER_Y, zb + 10, 0, 1, 0);
         V(xa, WATER_Y, za - 10, 0, 1, 0); V(xb, WATER_Y, zb + 10, 0, 1, 0); V(xb, WATER_Y, zb - 10, 0, 1, 0);
+    }
+    for (int i = 0; i < 100; i++) {                            /* the east river, from its gorge down to the join */
+        double za = -256 + 4.0 * i, zb = za + 4, xa = WorldEastX(za), xb = WorldEastX(zb);
+        double wa = fmin(10, 10 - (-230 - za) * .4), wb = fmin(10, 10 - (-230 - zb) * .4);
+        if (za > WorldRiverZ(xa)) break;
+        V(xa - wa, WATER_Y, za, 0, 1, 0); V(xb - wb, WATER_Y, zb, 0, 1, 0); V(xb + wb, WATER_Y, zb, 0, 1, 0);
+        V(xa - wa, WATER_Y, za, 0, 1, 0); V(xb + wb, WATER_Y, zb, 0, 1, 0); V(xa + wa, WATER_Y, za, 0, 1, 0);
     }
     B = &SCENE.scenery;
     if (dumpDir) {                                             /* heights and colours at the reference page's own grid points */
@@ -1740,6 +1791,7 @@ void SceneGenerate(const char *dumpDir) {
     BuildLandmarks();
     BuildPlants();
     BuildRooms();
+    BuildRiverRocks();
     SCENE.smoke[0] = (Vector3){ (float)(YELLOW_X + 5.6), (float)(H(YELLOW_X, YELLOW_Z) + 12.6), (float)(YELLOW_Z - 2.1) };
     SCENE.smoke[1] = (Vector3){ (float)(SHOE_X + 8.8), (float)(H(SHOE_X, SHOE_Z) + 24.2), (float)(SHOE_Z - 2.2) };
     SCENE.smoke[2] = (Vector3){ (float)(D5_X - 3.4), (float)(H(D5_X, D5_Z) + 9.6), (float)D5_Z };

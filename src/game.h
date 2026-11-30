@@ -149,6 +149,11 @@ P2     WorldCell(int col, int row, double dx, double dz);      /* centre of a sc
 double WorldBaseH(double x, double z);
 double WorldH(double x, double z);
 double WorldRiverZ(double x);
+double WorldEastX(double z);                                   /* middle of the river along the east edge */
+double WorldWater(double x, double z);                         /* distance to the middle of the nearest river */
+double WorldWestX(double z);                                   /* foot of the bank along the west edge */
+double WorldBankN(double x, double z);                         /* distance past the foot of the northern bank */
+double WorldBankW(double x, double z);                         /* distance past the foot of the western bank */
 double WorldPathDist(double x, double z);                      /* distance to the nearest path edge, negative on a path */
 bool   WorldNight(float x, float z);                           /* the three screens where it is always night */
 bool   WorldInside(float x, float z);                          /* where the player may walk */

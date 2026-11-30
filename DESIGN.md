@@ -55,7 +55,10 @@ Nursery Valley: one continuous 420 x 300 unit map, a 7 x 5 grid of 60-unit scree
 - East: the schoolhouse, the shoe house in its brick yard, forest paths.
 - North-east (F1, G1, G2): always night, with stars, a moon and lit windows.
 - South: flower rows, the thatched cottage, an orchard, and the river.
-- Around it all: forest slopes rising into snow-capped mountains.
+- Edges: a low bank, just too high to step onto, closes the valley to the west (a steep
+  grassy slope) and north (a straight stone step); the east river runs
+  down the east edge out of a mountain gorge and joins the main river, which closes the
+  south. Beyond them: forest slopes rising into snow-capped mountains.
 
 The ground (`WorldH`) rolls gently and is levelled under each building. Plants are
 scattered by a fixed-seed generator, so the valley is identical every time. 37 fixed

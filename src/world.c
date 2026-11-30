@@ -41,6 +41,32 @@ P2 WorldCell(int col, int row, double dx, double dz) {
 
 double WorldRiverZ(double x) { return D / 2 - 9 + 17 * exp(-(x * x) / (2 * 75.0 * 75.0)) + 2.5 * sin(x * .05); }
 
+/* The east river runs down the map's east edge from a gorge in the northern mountains and joins
+   the main river at the south-east corner. */
+double WorldEastX(double z) { return W / 2 + 11 + 2 * sin(z * .045); }
+
+/* distance to the middle of the nearest river */
+double WorldWater(double x, double z) {
+    double rz = WorldRiverZ(x), d = fabs(z - rz);
+    if (z < rz) {
+        double e = fabs(x - WorldEastX(z));
+        if (z < -230) e += (-230 - z) * .4;                    /* it narrows to nothing up in the gorge */
+        if (e < d) d = e;
+    }
+    return d;
+}
+
+/* The valley is closed to the west and north by a bank: a step in the ground just too high to
+   climb, with the slopes carrying on behind it. */
+#define STEP_N (-D / 2 + 2)
+#define STEP_H 3.4
+#define WEST_RUN 8.0
+/* The northern bank is a straight step, one grid row deep. To the west the ground simply climbs:
+   a grassy slope whose foot wanders in and out, too steep to walk up. */
+double WorldWestX(double z) { return -W / 2 - 1 + 2.2 * sin(z * .07) + 1.2 * sin(z * .19 + 1); }
+double WorldBankN(double x, double z) { (void)x; return STEP_N - z; }      /* distance past the foot of each bank */
+double WorldBankW(double x, double z) { return WorldWestX(z) - x; }
+
 /* rolling ground, the hills, and the mountains that ring the valley */
 double WorldBaseH(double x, double z) {
     double h = 1.6 * sin(x * .045 + 1.3) * cos(z * .05) + 1.1 * sin((x + z) * .08) + 2.2 * sin(x * .017) * sin(z * .023 + .6);
@@ -64,7 +90,11 @@ double WorldH(double x, double z) {
         double d = hypot(x - flats[i].x, z - flats[i].z);
         if (d < flats[i].r + 12) h += (flats[i].h - h) * SStep(flats[i].r + 12, flats[i].r, d);
     }
-    double dz = fabs(z - WorldRiverZ(x));
+    double en = WorldBankN(x, z), ew = WorldBankW(x, z), up = 0;
+    if (en > 0) up = STEP_H * SStep(0, 1, en) * SStep(140, 40, en);
+    if (ew > 0) up = fmax(up, (7.5 + 1.5 * sin(z * .11 + 2)) * SStep(0, WEST_RUN, ew) * SStep(140, 40, ew));
+    h += up;
+    double dz = WorldWater(x, z);
     if (dz < 24) {
         h += (0.6 - h) * SStep(24, 12, dz);
         h += (-3.4 - h) * SStep(9, 4, dz);
@@ -98,7 +128,7 @@ bool WorldNight(float x, float z) {
 }
 
 bool WorldInside(float x, float z) {
-    return fabsf(x) <= WORLD_W / 2 - 3 && z >= -WORLD_D / 2 + 3 && z <= (float)WorldRiverZ(x) - 11;
+    return x >= (float)WorldWestX(z) + 1 && x <= (float)WorldEastX(z) - 11 && z >= -WORLD_D / 2 + 3 && z <= (float)WorldRiverZ(x) - 11;
 }
 
 void ExclAdd(double x, double z, double r) {
