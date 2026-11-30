@@ -122,6 +122,41 @@ double WorldPathDist(double x, double z) {
     return m;
 }
 
+/* The paths as they are laid out are straight runs between corners. As they are seen they wander:
+   the ground is looked up a little to one side, by an amount that swings slowly from place to
+   place and dies away near every corner, so paths still meet doors, gates and each other. */
+static void PathSway(double x, double z, double *ux, double *uz) {
+    double near = 1e9;
+    for (int i = 0; i < NUM_WPATHS; i++)
+        for (int k = 0; k < WPATHS[i].n; k++) {
+            double d = hypot(x - WPATHS[i].p[k].x, z - WPATHS[i].p[k].z);
+            if (d < near) near = d;
+        }
+    double damp = SStep(1.5, 10, near);
+    *ux = damp * (.75 * sin(z * .105 + 1.3 * sin(x * .05)) + .3 * sin(z * .29 + 1.7));
+    *uz = damp * (.75 * sin(x * .115 + 1.1 * sin(z * .06) + 2) + .3 * sin(x * .31 + .4));
+}
+/* distance to the edge of the nearest path as drawn: wandering, swelling and narrowing, ragged */
+double WorldPathLook(double x, double z) {
+    double ux, uz, m = 1e9;
+    PathSway(x, z, &ux, &uz);
+    double swell = 1 + .16 * sin(x * .21 + z * .17) + .08 * sin(x * .53 - z * .47 + 1);
+    for (int i = 0; i < NUM_WPATHS; i++) {
+        double a = .55 * WPATHS[i].w, px = x + ux * a, pz = z + uz * a;
+        for (int k = 0; k < WPATHS[i].n - 1; k++) {
+            double d = SegDist(px, pz, WPATHS[i].p[k], WPATHS[i].p[k + 1]) - WPATHS[i].w * swell;
+            if (d < m) m = d;
+        }
+    }
+    return m + .3 * sin(x * 1.9 + 2 * sin(z * .7)) * sin(z * 2.1 + x * .6);
+}
+/* moves a point laid out against a straight path of half width w to where that path is drawn */
+void WorldPathShift(double w, double *x, double *z) {
+    double ux, uz;
+    PathSway(*x, *z, &ux, &uz);
+    *x -= ux * .55 * w; *z -= uz * .55 * w;
+}
+
 bool WorldNight(float x, float z) {
     int c = (int)floorf((x + WORLD_W / 2) / CELL), r = (int)floorf((z + WORLD_D / 2) / CELL);
     return (r == 0 && (c == 5 || c == 6)) || (r == 1 && c == 6);          /* F1, G1, G2 */

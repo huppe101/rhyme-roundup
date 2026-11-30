@@ -1251,7 +1251,44 @@ static bool FreeQ(double x, double z) {
     return true;
 }
 static bool OkSpot(double x, double z, double pd) {
-    return FreeQ(x, z) && WorldPathDist(x, z) > pd && WorldWater(x, z) > 11.5 && H(x, z) < 30 && !OnBank(x, z);
+    return FreeQ(x, z) && WorldPathLook(x, z) > pd && WorldWater(x, z) > 11.5 && H(x, z) < 30 && !OnBank(x, z);
+}
+
+/* What lies on the paths: gravel, a few flat stones trodden into the ground, and grass creeping in
+   from the edges. Made last, so that nothing else moves. */
+static void BuildPathDetail(void) {
+    static const Hex GRAVEL[5] = { 0xb4ac9c, 0xc8b890, 0x9c9488, 0xd8c8a0, 0xa89878 };
+    static const Hex TUFT[3] = { 0x5cc43c, 0x7ad048, 0x3fae34 };
+    B = &SCENE.scenery;
+    for (int i = 0; i < NUM_WPATHS; i++) {
+        const WPath *p = &WPATHS[i];
+        for (int k = 0; k < p->n - 1; k++) {
+            P2 a = p->p[k], b = p->p[k + 1];
+            double dx = b.x - a.x, dz = b.z - a.z, L = hypot(dx, dz);
+            if (L < 1e-6) continue;
+            int n = (int)(L * p->w * 1.1);
+            for (int q = 0; q < n; q++) {
+                double t = R(0, 1), v = R(-1, 1), kind = Rnd();
+                bool tuft = kind < .28;
+                double off = tuft ? (v < 0 ? -1 : 1) * p->w * R(.72, 1.12) : v * p->w * .92;
+                double x = a.x + dx * t - dz / L * off, z = a.z + dz * t + dx / L * off;
+                WorldPathShift(p->w, &x, &z);
+                double sx = R(.1, .3), sy = R(.05, .11), sz = R(.1, .3), ry = R(0, 3), h = R(.35, .8), lean = R(-.35, .35);
+                Hex c = Jit(tuft ? TUFT[q % 3] : GRAVEL[q % 5], .06);
+                if (WorldWater(x, z) < 11 || !FreeQ(x, z)) continue;
+                double y = H(x, z);
+                if (tuft) {
+                    if (WorldPathLook(x, z) > .4) continue;    /* only where it shows against the path */
+                    for (int m = 0; m < 3; m++)
+                        AddI(K_BLADE, x + (m - 1) * .16 * cos(ry * 2), y + h / 2 - .05, z + (m - 1) * .16 * sin(ry * 2), .08 + sx * .2, h * (1 - .15 * m), .1, ry + m, c, lean, -lean * .6);
+                } else if (kind > .93) {                       /* a flat stone, worn level with the ground */
+                    AddI(K_ROCK, x, y + .02, z, sx * 2.6, .07, sz * 2.6, ry, c, 0, 0);
+                } else if (WorldPathLook(x, z) < -.2) {
+                    AddI(K_ROCK, x, y + .03, z, sx, sy, sz, ry, c, 0, 0);
+                }
+            }
+        }
+    }
 }
 
 static void BuildPlants(void) {
@@ -1371,6 +1408,7 @@ static void BuildPlants(void) {
         double side = Rnd() < .5 ? -1 : 1;
         double off = p->w + R(-.2, .5);
         double x = a.x + dx * t - dz / L * off * side, z = a.z + dz * t + dx / L * off * side;
+        WorldPathShift(p->w, &x, &z);
         if (WorldWater(x, z) < 11 || !FreeQ(x, z)) continue;
         double sx = R(.15, .35);
         double sy = R(.08, .16);
@@ -1674,7 +1712,19 @@ static void TerrainColor(double x, double z, double h, double hx, double hz, dou
     double dz = WorldWater(x, z);
     Lerp(c, COL[C_SAND], SStep(12, 9, dz));
     Lerp(c, COL[C_BED], SStep(6, 4, dz));
-    if (fabs(x) < W / 2 + 10 && z > -D / 2 - 10 && z < D / 2 + 20) Lerp(c, COL[C_PATH], SStep(.6, -.6, WorldPathDist(x, z)));
+    if (fabs(x) < W / 2 + 10 && z > -D / 2 - 10 && z < D / 2 + 20) {
+        double pd = WorldPathLook(x, z);
+        if (pd < 1.2) {                                        /* trodden earth at the edges, pale and worn down the middle */
+            static const double EARTH[3] = { .42, .27, .12 }, PALE[3] = { .88, .74, .50 };
+            double p[3] = { COL[C_PATH][0], COL[C_PATH][1], COL[C_PATH][2] };
+            Lerp(p, EARTH, .55 * SStep(-1.3, -.1, pd));
+            Lerp(p, PALE, .5 * SStep(-1.4, -2.6, pd));
+            double mot = sin(x * 12.9898 + z * 78.233) * 43758.5453;                /* patchy, grain by grain */
+            mot -= floor(mot);
+            for (int i = 0; i < 3; i++) p[i] *= .9 + .2 * mot;
+            Lerp(c, p, SStep(.7, -.5, pd));
+        }
+    }
 }
 static TV TerrainVertex(double x, double z) {
     double h = H(x, z), hx = H(x + 2, z), hz = H(x, z + 2), c[3];
@@ -1792,6 +1842,7 @@ void SceneGenerate(const char *dumpDir) {
     BuildPlants();
     BuildRooms();
     BuildRiverRocks();
+    BuildPathDetail();
     SCENE.smoke[0] = (Vector3){ (float)(YELLOW_X + 5.6), (float)(H(YELLOW_X, YELLOW_Z) + 12.6), (float)(YELLOW_Z - 2.1) };
     SCENE.smoke[1] = (Vector3){ (float)(SHOE_X + 8.8), (float)(H(SHOE_X, SHOE_Z) + 24.2), (float)(SHOE_Z - 2.2) };
     SCENE.smoke[2] = (Vector3){ (float)(D5_X - 3.4), (float)(H(D5_X, D5_Z) + 9.6), (float)D5_Z };

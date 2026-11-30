@@ -60,7 +60,9 @@ Nursery Valley: one continuous 420 x 300 unit map, a 7 x 5 grid of 60-unit scree
   down the east edge out of a mountain gorge and joins the main river, which closes the
   south. Beyond them: forest slopes rising into snow-capped mountains.
 
-The ground (`WorldH`) rolls gently and is levelled under each building. Plants are
+The ground (`WorldH`) rolls gently and is levelled under each building. Footpaths are laid
+out as straight runs between corners but drawn wandering, with ragged edges, gravel, flat
+stones and grass creeping in (`WorldPathLook`). Plants are
 scattered by a fixed-seed generator, so the valley is identical every time. 37 fixed
 hiding spots (27 outdoors, one inside each of the 10 buildings); each new game shuffles
 the 18 items over them, never closer than 40 units to the owner.

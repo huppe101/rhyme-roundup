@@ -155,6 +155,8 @@ double WorldWestX(double z);                                   /* foot of the ba
 double WorldBankN(double x, double z);                         /* distance past the foot of the northern bank */
 double WorldBankW(double x, double z);                         /* distance past the foot of the western bank */
 double WorldPathDist(double x, double z);                      /* distance to the nearest path edge, negative on a path */
+double WorldPathLook(double x, double z);                      /* the same for the path as drawn, which wanders */
+void   WorldPathShift(double w, double *x, double *z);         /* straight-path position -> where the path is drawn */
 bool   WorldNight(float x, float z);                           /* the three screens where it is always night */
 bool   WorldInside(float x, float z);                          /* where the player may walk */
 void   ExclAdd(double x, double z, double r);
