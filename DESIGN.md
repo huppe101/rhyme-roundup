@@ -10,7 +10,9 @@ The map, layout, models and name are original; nothing is taken from any existin
 
 - Arrow keys or WASD. Left / right turn the player, up / down walk forward /
   back, and the camera stays behind the player's back. Hold Shift to run.
-- While the player stands still the mouse looks around; moving swings the view back.
+- Moving the mouse sideways turns the player, like the left and right keys. While the player stands
+  still, moving it up and down tilts the view; walking brings it back level.
+- The game starts fullscreen (`--windowed` starts it in a window).
 - Coming within reach of an item or character triggers the action once; step away and
   return to repeat:
   - near a lost item: pick it up (swaps with whatever you carry — one item at a time);

@@ -26,11 +26,11 @@ static void ToggleFull(void) {
     if (win) ((void (*)(id, SEL, long))objc_msgSend)(win, sel_registerName("setLevel:"), full ? 25 : 0);   /* just above the menu bar */
 #endif
 }
-/* Arrow keys or WASD walk and turn; walking up to something uses it. The camera stays behind the
-   player's back, except that while standing still the mouse looks around. */
+/* Arrow keys or WASD walk and turn, and the mouse turns as well; walking up to something uses it.
+   The camera stays behind the player's back; while standing still the mouse also tilts it up and down. */
 #define CAM_ELEV 0.40f
 static float camElev = CAM_ELEV, camDist = 16.0f;
-static float lookYaw = 0.0f;                    /* how far the mouse has swung the view away from behind the player */
+static float lookYaw = 0.0f;                    /* how far the view is swung away from behind the player (--bench turns it) */
 static bool showMap = false, showList = false, confirmRestart = false;
 /* The HUD is laid out for a 720-pixel-high window and scaled with the window, so it stays the
    same size relative to the picture in fullscreen. */
@@ -210,7 +210,7 @@ static void DrawHud(Camera3D cam) {
     static bool played = false;            /* the controls are only shown until the player first walks */
     if (G.intro >= 1 && G.player.moving) played = true;
     if (!showMap && !played) {             /* the map has its own caption down here */
-        const char *help1 = "Arrows / WASD walk and turn   Mouse look when standing still   Walk up to things to use them";
+        const char *help1 = "Arrows / WASD walk and turn   Mouse turn   Walk up to things to use them";
         const char *help2 = "Shift run   Q drop   Tab map   I items   F fullscreen   R restart";
         const char *both = TextFormat("%s   %s", help1, help2);
         bool oneLine = MeasureText(both, 16) <= sw - 180;
@@ -310,25 +310,21 @@ static void HandleInput(float dt) {
     float mr = (float)((IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D)) - (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A)));
     float run = (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) ? 30.0f : 18.0f;
     /* left / right turn the player (and the view with them), up / down walk forward / back */
-    if (!G.won) G.player.facing -= mr * 2.4f * dt;
+    Vector2 md = GetMouseDelta();          /* moving the mouse sideways turns the player too */
+    if (!G.won) G.player.facing -= mr * 2.4f * dt + md.x * 0.0032f;
     G.player.moving = mf != 0 && !G.won;
     if (G.player.moving) {
         float speed = mf > 0 ? run : run * 0.6f;      /* backing up is slower */
         GameMovePlayer(sinf(G.player.facing) * mf * speed * dt, cosf(G.player.facing) * mf * speed * dt);
         G.player.walkPhase += dt * speed * 0.65f;
     }
-    /* standing still: the mouse looks around. On the first step or turn the view swings back behind the player. */
+    /* standing still: the mouse also looks up and down. On the first step or key turn the view comes back level. */
     if (mf == 0 && mr == 0) {
-        Vector2 md = GetMouseDelta();
-        lookYaw += md.x * 0.0032f;
         camElev += md.y * 0.0032f;
         if (camElev < 0.05f) camElev = 0.05f;
         if (camElev > 1.35f) camElev = 1.35f;
     } else {
-        float k = fminf(1.0f, dt * 6.0f);
-        lookYaw = remainderf(lookYaw, 2 * PI);        /* come back the short way round */
-        lookYaw -= lookYaw * k;
-        camElev += (CAM_ELEV - camElev) * k;
+        camElev += (CAM_ELEV - camElev) * fminf(1.0f, dt * 6.0f);
     }
     /* Act once when something comes into reach. Remembering the target as it is *after* the action
        stops a swapped-out item (left on the same spot) from being swapped straight back. */
@@ -624,7 +620,7 @@ int main(int argc, char **argv) {
 
     /* --shot out.png x z yawDeg [elevation] [dist] [map|list|win]: render one frame to a file */
     bool shot = argc > 5 && strcmp(argv[1], "--shot") == 0;
-    bool startFull = argc > 1 && strcmp(argv[1], "--fullscreen") == 0;
+    bool startFull = !(argc > 1 && strcmp(argv[1], "--windowed") == 0);    /* the game fills the screen unless asked not to */
     bool iconMode = argc > 2 && strcmp(argv[1], "--icon") == 0;
 
     /* --bench [fullscreen]: time a few hundred frames at several places with no frame cap, then quit */

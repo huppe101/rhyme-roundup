@@ -83,7 +83,8 @@ rendered by `./rhyme --icon`), which is converted to `AppIcon.icns`.
 
 ## Controls
 
-The camera stays behind you and turns with you. While you stand still, the mouse looks around.
+The camera stays behind you and turns with you. Moving the mouse sideways turns you, like the left
+and right keys; while you stand still, moving it up and down tilts the view.
 
 | Input | Action |
 |-------|--------|
@@ -92,12 +93,13 @@ The camera stays behind you and turns with you. While you stand still, the mouse
 | Walk up to a door | it opens; walk through to go inside, and back to the door to leave |
 | Walk up to an item | pick it up, or swap it for the one you carry |
 | Walk up to a character | they show what they want, and take it if you carry it |
-| Mouse (standing still) | look around; the view swings back behind you when you move |
+| Mouse left / right | turn, like the left and right keys |
+| Mouse up / down (standing still) | tilt the view; it comes back level when you walk |
 | Shift | run |
 | Q | drop the carried item |
 | Tab | map with names and your position |
 | I | item checklist |
-| F or F11 | toggle fullscreen (or start with `./rhyme --fullscreen`) |
+| F or F11 | toggle fullscreen (the game starts fullscreen; `./rhyme --windowed` starts in a window) |
 | F3 | show or hide the FPS counter |
 | R | restart with a new shuffle (asks first: Y / Enter to confirm, N to cancel) |
 
