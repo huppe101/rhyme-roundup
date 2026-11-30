@@ -676,7 +676,26 @@ static void BuildCastle(void) {
     for (double x = -17; x <= 17.1; x += 2.4) Box(1.2, 1.4, 3.2, STONE, x, 12.7, 8);
     Tower(-6.6, 9, 3.6, 16, 0); Tower(6.6, 9, 3.6, 16, 0); Tower(-20, 6, 5, 22, ROOFBLUE); Tower(20, 6, 5, 22, ROOFBLUE);
     Box(26, 20, 14, STONE2, 0, 10, -6);
-    for (double x = -10; x <= 10.1; x += 2.5) Box(1.2, 1.4, 1.2, STONE2, x, 20.7, 1);
+    /* the roof of the keep can be walked on: a parapet all round, a hatch above each staircase of the
+       hall, and a place for an object looking out over the gate */
+    {
+        const double hw = ROOF_HW, z0 = ROOF_Z0, z1 = ROOF_Z1, t = ROOF_WALL, zm = (z0 + z1) / 2;
+        Box(hw * 2, 1.3, t, STONE2, 0, ROOF_H + .65, z1 - t / 2); Box(hw * 2, 1.3, t, STONE2, 0, ROOF_H + .65, z0 + t / 2);
+        for (int s = -1; s <= 1; s += 2) Box(t, 1.3, z1 - z0, STONE2, s * (hw - t / 2), ROOF_H + .65, zm);
+        for (double x = -hw + .6; x <= hw - .5; x += 2.48) { Box(1.2, .9, t, STONE2, x, ROOF_H + 1.75, z1 - t / 2); Box(1.2, .9, t, STONE2, x, ROOF_H + 1.75, z0 + t / 2); }
+        for (double z = z0 + 2.2; z <= z1 - 2; z += 2.4)
+            for (int s = -1; s <= 1; s += 2) Box(t, .9, 1.2, STONE2, s * (hw - t / 2), ROOF_H + 1.75, z);
+        Box(hw * 2 - t * 2, .1, z1 - z0 - t * 2, 0xa9a9b8, 0, ROOF_H + .05, zm);                  /* paving */
+        Cyl(1.6, 1.6, .08, 0xe8c860, ROOF_SPOT_X, ROOF_H + .14, ROOF_SPOT_Z, 24);               /* the place for an object */
+        Cyl(1.25, 1.25, .1, 0xf6e6a8, ROOF_SPOT_X, ROOF_H + .15, ROOF_SPOT_Z, 24);
+        for (int s = -1; s <= 1; s += 2) {
+            double x = s * HATCH_X, z = HATCH_Z;
+            Box(3.2, .3, 3.8, 0x6a3e1e, x, ROOF_H + .15, z); Box(2.5, .32, 3.1, 0x1a1410, x, ROOF_H + .16, z);      /* frame and the dark way down */
+            for (int k = 0; k < 3; k++) Box(2.5, .08, .5, 0x8c8c9c, x, ROOF_H + .3 - k * .02, z + 1.2 - k * .8);     /* the top steps */
+            BoxR(2.9, 3.4, .16, 0x8a5a34, x, ROOF_H + 1.85, z - 2.3, -.28, 0, 0);                                  /* the lid, propped open */
+            Box(.2, .2, 3.4, 0x3a2414, x, ROOF_H + 1.9, z - 2.25);
+        }
+    }
     static const double WX[4] = { -8, -3, 3, 8 };
     for (int i = 0; i < 4; i++) Box(1.2, 2.6, .3, WIN, WX[i], 15, 1.1);
     Tower(-12, -12, 2.8, 26, ROOFBLUE); Tower(12, -12, 2.8, 26, ROOFBLUE); Tower(0, -8, 4, 29, ROOFBLUE);
@@ -1550,6 +1569,27 @@ static void BuildRooms(void) {
             RBox(0, -11.6, 8, 2.6, 0);
             Table(-14.5, 4, 4, 12, 0, 0, dark);
             for (int k = 0; k < 3; k++) Chair(-11.6, 0 + k * 4, -PID / 2, dark);
+            /* a staircase up each side wall to a landing, where a door leads out onto the roof */
+            for (int s = -1; s <= 1; s += 2) {
+                const double x0 = STAIR_X, w = 20 - x0, xm = s * (x0 + w / 2), run = STAIR_FOOT_Z - STAIR_TOP_Z;
+                const int steps = 22;
+                for (int k = 0; k < steps; k++) {
+                    double hgt = STAIR_H * (k + 1) / steps, z = STAIR_FOOT_Z - (k + .5) * run / steps;
+                    Box(w, hgt, run / steps, k % 2 ? 0x9e9eb0 : 0xacacbc, xm, hgt / 2, z);
+                    Box(w - .9, .06, run / steps, 0xb02030, xm, hgt + .03, z);                    /* a runner up the middle */
+                    if (k % 3 == 1) { Box(.3, 1.9, .3, 0x6a3e1e, s * (x0 + .15), hgt + .95, z); Sph(.26, 0xe0b440, s * (x0 + .15), hgt + 2.0, z); }
+                }
+                Box(w, STAIR_H, 14 + STAIR_TOP_Z, 0x9e9eb0, xm, STAIR_H / 2, (STAIR_TOP_Z - 14) / 2);        /* the landing */
+                Box(.3, 1.9, 14 + STAIR_TOP_Z, 0x6a3e1e, s * (x0 + .15), STAIR_H + .95, (STAIR_TOP_Z - 14) / 2);
+                BoxR(.22, .22, hypot(run, STAIR_H), 0x6a3e1e, s * (x0 + .15), STAIR_H / 2 + 1.9, (STAIR_FOOT_Z + STAIR_TOP_Z) / 2, atan2(STAIR_H, run), 0, 0);   /* handrail */
+                static const double DOOR[2][3] = { { 1.5, 4.15, .02 }, { 1.2, 3.8, .04 } };      /* frame, then daylight, painted on the north wall */
+                for (int k = 0; k < 2; k++) {
+                    double hw = DOOR[k][0], y0 = STAIR_H, y1 = STAIR_H + DOOR[k][1], z = -14 + DOOR[k][2];
+                    SetCol(k ? 0xd4ecff : 0x5a3c22);
+                    V(xm - hw, y0, z, 0, 0, 1); V(xm + hw, y0, z, 0, 0, 1); V(xm + hw, y1, z, 0, 0, 1);
+                    V(xm - hw, y0, z, 0, 0, 1); V(xm + hw, y1, z, 0, 0, 1); V(xm - hw, y1, z, 0, 0, 1);
+                }
+            }
             break;
         case B_YELLOW:                                         /* Mother Hubbard's kitchen, cupboard bare */
             Shell(24, 16, 7, false, 0xf3e2a8, 0xb07840, 6.5, 3.5);

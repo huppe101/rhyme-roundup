@@ -71,9 +71,23 @@ static float SolidDist(const Solid *o, float x, float z, float *nx, float *nz) {
     return d - o->r;
 }
 
+int GamePlace(void) { return G.inside >= 0 ? G.inside : G.roof ? WHERE_ROOF : -1; }
+
+/* on the castle roof: the three towers that stand on it, and the parapet around it */
+static const Solid ROOF_SOLIDS[3] = {
+    { (float)CASTLE_X, (float)CASTLE_Z - 8, 0, 0, 1, 0, 4.25f },
+    { (float)CASTLE_X - 12, (float)CASTLE_Z - 12, 0, 0, 1, 0, 3.0f },
+    { (float)CASTLE_X + 12, (float)CASTLE_Z - 12, 0, 0, 1, 0, 3.0f },
+};
+static bool RoofHolds(float x, float z, float pad) {
+    float in = ROOF_WALL + pad;
+    return fabsf(x - (float)CASTLE_X) <= ROOF_HW - in && z - (float)CASTLE_Z >= ROOF_Z0 + in && z - (float)CASTLE_Z <= ROOF_Z1 - in;
+}
+
 /* indoors the room's furniture is in the way; outdoors, the valley's scenery */
 static const Solid *Solids(int *n) {
     if (G.inside >= 0) { *n = BUILDINGS[G.inside].nsolids; return BUILDINGS[G.inside].solids; }
+    if (G.roof) { *n = 3; return ROOF_SOLIDS; }
     *n = NUM_SOLIDS;
     return SOLIDS;
 }
@@ -84,7 +98,7 @@ static bool RoomHolds(const Building *b, float x, float z, float pad) {
 }
 
 bool GameBlocked(float x, float z, float radius) {
-    if (G.inside >= 0 ? !RoomHolds(&BUILDINGS[G.inside], x, z, radius) : !WorldInside(x, z)) return true;
+    if (G.inside >= 0 ? !RoomHolds(&BUILDINGS[G.inside], x, z, radius) : G.roof ? !RoofHolds(x, z, radius) : !WorldInside(x, z)) return true;
     int n;
     const Solid *sol = Solids(&n);
     float nx, nz;
@@ -96,13 +110,23 @@ bool GameBlocked(float x, float z, float radius) {
 /* hiding spot s: where it is, which building it is in (-1 outdoors), and where that is on the map */
 static void Spot(int s, float *x, float *z, int *where, float *mx, float *mz) {
     if (s < NUM_OUT_SPOTS) { *x = *mx = SPOTS[s][0]; *z = *mz = SPOTS[s][1]; *where = -1; return; }
+    if (s == NUM_OUT_SPOTS + NUM_BUILDINGS) {              /* the castle roof */
+        *x = *mx = (float)CASTLE_X + ROOF_SPOT_X; *z = *mz = (float)CASTLE_Z + ROOF_SPOT_Z; *where = WHERE_ROOF;
+        return;
+    }
     const Building *b = &BUILDINGS[s - NUM_OUT_SPOTS];
     *x = b->spotX; *z = b->spotZ; *where = s - NUM_OUT_SPOTS;
     *mx = b->doorX; *mz = b->doorZ;
 }
 void GameItemPlace(int i, float *x, float *z) {
-    if (G.items[i].where < 0) { *x = G.items[i].x; *z = G.items[i].z; }
+    if (G.items[i].where < 0 || G.items[i].where == WHERE_ROOF) { *x = G.items[i].x; *z = G.items[i].z; }
     else { *x = BUILDINGS[G.items[i].where].doorX; *z = BUILDINGS[G.items[i].where].doorZ; }
+}
+
+float GameItemY(int i) {
+    const Item *it = &G.items[i];
+    if (it->where == WHERE_ROOF) return WorldRoofY();
+    return it->where >= 0 ? WorldRoomFloor(it->where, it->x, it->z) : (float)WorldH(it->x, it->z);
 }
 
 static void GooseTarget(void) {
@@ -126,7 +150,7 @@ void GameInit(unsigned seed) {
     memcpy(G.npcs, NPC_TABLE, sizeof(NPC_TABLE));
     G.inside = -1;
 
-    /* shuffle items over the hiding spots (outdoors and one in every building), each away from its owner */
+    /* shuffle items over the hiding spots (outdoors, one in every building, one on the castle roof), each away from its owner */
     rngState = seed ? seed : 1;
     int order[NUM_SPOTS], where;
     float x, z, mx, mz;
@@ -201,6 +225,21 @@ void GameMovePlayer(float dx, float dz) {
             x = x < -lx ? -lx : x > lx ? lx : x;
             z = z < -lz ? -lz : z > lz ? lz : z;
         }
+        /* a floor that jumps is a wall: stairs are climbed from their foot, not stepped onto or off sideways */
+        float h = WorldRoomFloor(G.inside, G.player.x, G.player.z);
+        #define STEP_OK(X, Z) (fabsf(WorldRoomFloor(G.inside, X, Z) - h) <= 0.7f)
+        if (!STEP_OK(x, z)) {
+            if (STEP_OK(G.player.x, z)) x = G.player.x;
+            else if (STEP_OK(x, G.player.z)) z = G.player.z;
+            else { x = G.player.x; z = G.player.z; }
+        }
+        #undef STEP_OK
+    } else if (G.roof) {                                   /* the parapet */
+        float in = ROOF_WALL + PLAYER_R, lx = ROOF_HW - in;
+        x -= (float)CASTLE_X; z -= (float)CASTLE_Z;
+        x = x < -lx ? -lx : x > lx ? lx : x;
+        z = z < ROOF_Z0 + in ? ROOF_Z0 + in : z > ROOF_Z1 - in ? ROOF_Z1 - in : z;
+        x += (float)CASTLE_X; z += (float)CASTLE_Z;
     } else {                                               /* the edges of the valley */
         float west = (float)WorldWestX(z) + 1;             /* a bank west and north, rivers east and south */
         if (x < west) x = west;
@@ -217,14 +256,14 @@ void GameMovePlayer(float dx, float dz) {
 Target GameFindTarget(void) {
     Target best = { TARGET_NONE, -1 };
     float bestScore = 1.0f;       /* distance as a fraction of reach; must be < 1 */
-    bool out = G.inside < 0;      /* every character lives outdoors */
+    bool out = GamePlace() < 0;   /* every character lives outdoors, on the ground */
     /* carrying exactly what a character in reach wants always beats nearby clutter */
     int h = G.player.held;
     if (out && h >= 0 && !G.npcs[h].done &&
         hypotf(G.npcs[h].x - G.player.x, G.npcs[h].z - G.player.z) < NPC_REACH)
         return (Target){ TARGET_NPC, h };
     for (int i = 0; i < NUM_QUESTS; i++) {
-        if (G.items[i].state == ITEM_GROUND && G.items[i].where == G.inside) {
+        if (G.items[i].state == ITEM_GROUND && G.items[i].where == GamePlace()) {
             float s = hypotf(G.items[i].x - G.player.x, G.items[i].z - G.player.z) / ITEM_REACH;
             if (s < bestScore) { bestScore = s; best = (Target){ TARGET_ITEM, i }; }
         }
@@ -241,7 +280,7 @@ void GameAction(void) {
     Player *p = &G.player;
     if (t.type == TARGET_ITEM) {
         int old = p->held;
-        if (old >= 0) G.items[old] = (Item){ G.items[t.index].x, G.items[t.index].z, ITEM_GROUND, G.inside };   /* one thing at a time: swap */
+        if (old >= 0) G.items[old] = (Item){ G.items[t.index].x, G.items[t.index].z, ITEM_GROUND, GamePlace() };   /* one thing at a time: swap */
         G.items[t.index].state = ITEM_HELD;
         p->held = t.index;
     } else if (t.type == TARGET_NPC) {
@@ -265,7 +304,7 @@ void GameAction(void) {
 void GameDrop(void) {
     Player *p = &G.player;
     if (p->held < 0 || G.won) return;
-    G.items[p->held] = (Item){ p->x, p->z, ITEM_GROUND, G.inside };
+    G.items[p->held] = (Item){ p->x, p->z, ITEM_GROUND, GamePlace() };
     p->held = -1;
 }
 
@@ -273,6 +312,27 @@ void GameDrop(void) {
    walking back to the room's door leads out again. */
 static void UpdateDoors(float dt) {
     Player *p = &G.player;
+    if (G.roof) {                                          /* down a hatch: back to the top of that side's stairs */
+        for (int s = -1; s <= 1; s += 2) {
+            if (hypotf(p->x - ((float)CASTLE_X + s * HATCH_X), p->z - ((float)CASTLE_Z + HATCH_Z)) > 1.1f) continue;
+            G.roof = false;
+            G.inside = B_CASTLE;
+            p->x = s * (STAIR_X + 20) / 2;
+            p->z = STAIR_TOP_Z - 0.4f;                     /* on the landing, clear of its door */
+            p->facing = 0;                                 /* looking down the stairs */
+            return;
+        }
+        return;
+    }
+    if (G.inside == B_CASTLE && fabsf(p->x) > STAIR_X && p->z < -12.4f) {     /* the door on a landing: out onto the roof */
+        float s = p->x < 0 ? -1 : 1;
+        G.inside = -1;
+        G.roof = true;
+        p->x = (float)CASTLE_X + s * HATCH_X;
+        p->z = (float)CASTLE_Z + HATCH_Z + 2.8f;
+        p->facing = 0;                                     /* looking out over the gate */
+        return;
+    }
     if (G.inside >= 0) {
         const Building *b = &BUILDINGS[G.inside];
         if (p->z > GameRoomSouth(b) - PLAYER_R - 0.45f && fabsf(p->x) < 1.5f) {

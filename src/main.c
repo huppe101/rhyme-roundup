@@ -29,7 +29,7 @@ static void ToggleFull(void) {
 /* Arrow keys or WASD walk and turn; walking up to something uses it. The camera stays behind the
    player's back, except that while standing still the mouse looks around. */
 #define CAM_ELEV 0.40f
-static float camElev = CAM_ELEV, camDist = 19.0f;
+static float camElev = CAM_ELEV, camDist = 16.0f;
 static float lookYaw = 0.0f;                    /* how far the mouse has swung the view away from behind the player */
 static bool showMap = false, showList = false, confirmRestart = false;
 /* The HUD is laid out for a 720-pixel-high window and scaled with the window, so it stays the
@@ -350,12 +350,13 @@ static void RenderFrame(float dt) {
     float t = (float)GetTime();
     static int wasInside = -1;
     static float fade = 0;                           /* a short dip to black when going through a door */
-    if (G.inside != wasInside) { wasInside = G.inside; fade = dt < 0 ? 0 : 1; }
+    if (GamePlace() != wasInside) { wasInside = GamePlace(); fade = dt < 0 ? 0 : 1; }
     if (fade > 0) fade -= dt * 2.5f;
     BeginDrawing();
     ClearBackground((Color){ 22, 18, 26, 255 });
     rlSetClipPlanes(0.5, 4000.0);                    /* the mountains and clouds are far away */
     BeginMode3D(cam);
+    RenderSetView(cam);
     rlDisableBackfaceCulling();
     if (G.inside >= 0) {                             /* indoors: just the room, the player and what lies there */
         RenderLit(cam.position, false);
@@ -371,6 +372,7 @@ static void RenderFrame(float dt) {
         RenderProps(t);
         DrawActors(t);
         RenderEndLit();
+        RenderSeeThrough();
         RenderTranslucent(t);
     }
     EndMode3D();
@@ -428,12 +430,14 @@ static void ExportAppIcon(const char *path) {
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: " __VA_ARGS__); printf("\n"); return 1; } } while (0)
 
 static void GoToItem(int i) {
-    G.inside = G.items[i].where;
+    G.roof = G.items[i].where == WHERE_ROOF;
+    G.inside = G.roof ? -1 : G.items[i].where;
     G.player.x = G.items[i].x; G.player.z = G.items[i].z;
 }
 
 static bool StandNear(float x, float z, float reach) {
     G.inside = -1;
+    G.roof = false;
     for (float r = 2.4f; r < reach - 0.4f; r += 0.4f)
         for (int a = 0; a < 32; a++) {
             float px = x + cosf(a * PI / 16) * r, pz = z + sinf(a * PI / 16) * r;
@@ -501,6 +505,30 @@ static int SelfTest(void) {
                 G.inside = -1;
                 CHECK(ok, "inside building %d the object's place or the way out is blocked", i);
             }
+            /* the castle: up either staircase to the roof, across to the object's place, and down the hatch again */
+            for (int side = -1; side <= 1; side += 2) {
+                G.inside = B_CASTLE; G.roof = false;
+                G.player.x = side * 18.2f; G.player.z = 12.5f;
+                CHECK(!GameBlocked(G.player.x, G.player.z, PLAYER_R), "the foot of a castle staircase is blocked");
+                for (int k = 0; k < 400 && G.inside == B_CASTLE; k++) { GameMovePlayer(0, -0.1f); GameUpdate(0.01f); }
+                CHECK(G.roof && G.inside < 0, "the castle stairs do not lead to the roof (stuck at z = %g)", G.player.z);
+                float sx = (float)CASTLE_X + ROOF_SPOT_X, sz = (float)CASTLE_Z + ROOF_SPOT_Z;
+                CHECK(!GameBlocked(sx, sz, 1.6f), "the place for an object on the roof is blocked");
+                for (int k = 0; k < 400 && hypotf(G.player.x - sx, G.player.z - sz) > 1; k++) {
+                    float dx = sx - G.player.x, dz = sz - G.player.z, d = hypotf(dx, dz);
+                    GameMovePlayer(dx / d * 0.1f, dz / d * 0.1f); GameUpdate(0.01f);
+                }
+                CHECK(G.roof && hypotf(G.player.x - sx, G.player.z - sz) <= 1, "the object's place on the roof cannot be walked to");
+                GameMovePlayer(-500, 0); GameMovePlayer(0, 500);
+                CHECK(G.roof && WorldOverRoof(G.player.x, G.player.z), "the parapet does not hold");
+                G.player.x = (float)CASTLE_X + side * HATCH_X; G.player.z = (float)CASTLE_Z + HATCH_Z;
+                GameUpdate(0.01f);
+                CHECK(!G.roof && G.inside == B_CASTLE && GroundHeight(G.player.x, G.player.z) == STAIR_H, "the hatch does not lead back to the stairs");
+                GameMovePlayer(-side * 3.0f, 0);
+                CHECK(fabsf(G.player.x) > STAIR_X, "one can step off the side of the landing");
+            }
+            G.inside = -1; G.roof = false;
+            GameInit(seed);
         }
         for (int i = 0; i < NUM_QUESTS; i++) {
             for (int j = 0; j < i; j++)
@@ -588,7 +616,12 @@ int main(int argc, char **argv) {
     bool bench = argc > 1 && strcmp(argv[1], "--bench") == 0;
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | (bench ? 0 : FLAG_VSYNC_HINT) | (iconMode ? FLAG_WINDOW_HIDDEN : 0));
     InitWindow(1280, 720, "Rhyme Roundup");
-    SetTargetFPS(bench ? 0 : 60);
+    /* Pacing: VSync alone when the screen runs at an ordinary rate, since raylib's own limiter spins
+       the processor for part of every frame and, at a rate that is not 60, fights the screen. Faster
+       screens (120 Hz and up) are held to 60. */
+    int hz = GetMonitorRefreshRate(GetCurrentMonitor());
+    bool vsyncPaces = !bench && hz >= 50 && hz <= 90;
+    SetTargetFPS(bench || vsyncPaces ? 0 : 60);
     SetExitKey(KEY_NULL);                  /* Esc does nothing; close the window (or Cmd+Q) to quit */
     RenderInit();
     BuildIcons();
@@ -604,6 +637,7 @@ int main(int argc, char **argv) {
         if (argc > 7) camDist = (float)atof(argv[7]);
         const char *mode = argc > 8 ? argv[8] : "";
         if (strncmp(mode, "fly", 3) == 0) G.intro = atoi(mode + 3) / 100.0f;      /* fly40: 40% of the way through the opening flight */
+        if (strcmp(mode, "roof") == 0) G.roof = true;                   /* x and z are a place on the castle roof */
         if (strncmp(mode, "in", 2) == 0) G.inside = atoi(mode + 2);     /* in3: x and z are then room coordinates of building 3 */
         showMap = strcmp(mode, "map") == 0;
         showList = strcmp(mode, "list") == 0;
@@ -632,7 +666,9 @@ int main(int argc, char **argv) {
             for (int i = 0; i < 200; i++) RenderFrame(-1);
             glFinishCompat();
             double ms = (GetTime() - t0) * 1000 / 200;
-            printf("at (%4.0f, %4.0f): %.2f ms per frame, %.0f fps\n", AT[k][0], AT[k][1], ms, 1000 / ms);
+            int chunks, of, tris;
+            RenderStats(&chunks, &of, &tris);
+            printf("at (%4.0f, %4.0f): %.2f ms per frame, %.0f fps, %d of %d chunks, %d valley triangles\n", AT[k][0], AT[k][1], ms, 1000 / ms, chunks, of, tris);
         }
         CloseWindow();
         return 0;
@@ -643,9 +679,15 @@ int main(int argc, char **argv) {
     G.intro = 0;                           /* arrive by goose */
     PlaySound(honk);
     DisableCursor();
+    int frames = 0;
+    double since = GetTime();
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
         if (dt > 0.05f) dt = 0.05f;
+        if (vsyncPaces && ++frames == 240) {       /* VSync switched off by the driver? then limit it ourselves */
+            if (frames / (GetTime() - since) > hz * 1.3) { SetTargetFPS(hz); vsyncPaces = false; }
+            frames = 0; since = GetTime();
+        }
         HandleInput(dt);
         if (!confirmRestart) GameUpdate(dt);
         if (G.honk) { PlaySound(honk); G.honk = false; }

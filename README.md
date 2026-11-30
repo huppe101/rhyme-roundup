@@ -12,7 +12,8 @@ all over the land. Walk around, find them, and bring each one back to its owner.
 - Bring the right thing and you score a point. Return all 18 to finish.
 - Every game shuffles the hiding places, so no two rounds are the same.
 - Every building can be entered: walk up to a door and it swings open, walk
-  through and you are inside. Each room has a spot where a lost thing may be hiding.
+  through and you are inside. Each room has a spot where a lost thing may be hiding. In the castle, stairs on
+  both sides of the hall lead up to the roof, where there is one more hiding spot.
 - The game opens with you arriving on the back of a big goose, flying in from the west
   and landing by the river (Space skips it). Afterwards the goose wanders the meadow
   where you start. Bump into it and it honks.
@@ -26,8 +27,10 @@ all over the land. Walk around, find them, and bring each one back to its owner.
 | C (C99) | all game code, about 3,300 lines in `src/` |
 | [raylib 5.5](https://www.raylib.com) | window, input, 2D/3D drawing, sound; linked statically |
 | OpenGL 3.3 / GLSL 330 | a lit shader (sun, sky light, baked sun shadows, haze, filmic tone mapping) and a sky shader |
-| make + clang | build (`make`, `make test`, `make build macos:silicon`) |
-| sips, iconutil, codesign | macOS app bundle and icon (`make build ...`) |
+| make + clang | build (`make`, `make test`, `make build`) |
+| sips, iconutil, codesign | macOS app bundle and icon |
+| mingw-w64 | the Windows build (`brew install mingw-w64`) |
+| Docker or Podman | the Linux build, compiled in an Ubuntu 20.04 container |
 
 There are no model, texture or sound files (the goose's honk is synthesised). Every building, character and item
 is assembled in code from basic shapes. The world is Nursery Valley: a 7 x 5
@@ -47,10 +50,23 @@ characters and name are original to this project.
     ./rhyme
     make test   # headless test: rules over 300 shuffles, and that every place can be walked to
 
-## macOS app
+## Release builds
 
+    make build                 # all four below, into dist/
     make build macos:silicon   # Apple Silicon: "dist/macos-silicon/Rhyme Roundup.app"
-    make build macos:intel     # Intel:         "dist/macos-intel/Rhyme Roundup.app"
+    make build macos:intel     # Intel Mac:     "dist/macos-intel/Rhyme Roundup.app"
+    make build windows         # Windows x64:   "dist/windows/Rhyme Roundup.exe"
+    make build linux           # Linux x86-64:  "dist/linux/rhyme-roundup"
+
+All four are built on a Mac. Each is a single program with raylib linked in.
+
+- **Windows**: cross-compiled with mingw-w64 and linked statically, so it needs no
+  extra DLLs, only ones that ship with Windows 10 and later.
+- **Linux**: compiled in a container (Docker or Podman must be running) against
+  an old glibc, so it runs on distributions from about 2020 on (glibc 2.29+) that
+  have X11 and OpenGL 3.3.
+
+### macOS apps
 
 raylib is linked statically into the binary, so the app has no third-party
 dynamic libraries; only Apple's own system frameworks are loaded at run time

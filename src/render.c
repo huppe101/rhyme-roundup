@@ -6,6 +6,7 @@
 #include "rlgl.h"
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define RGB(r, g, b) ((Color){ r, g, b, 255 })
 #define SHADOW_RES  4096
@@ -24,7 +25,8 @@
     "const vec3 MOON = vec3(0.39801, 0.19901, -0.89553);\n"
 
 /* meshMode 1: baked meshes with their own normals. meshMode 0: raylib's immediate shapes, already in
-   world space, flat-shaded from screen-space derivatives. */
+   world space, flat-shaded from screen-space derivatives. meshMode 2: immediate shapes that were
+   recorded into a mesh (see RenderBakeBegin): placed by matModel, shaded like mode 0. */
 static const char *VS =
     "#version 330\n"
     "in vec3 vertexPosition; in vec3 vertexNormal; in vec4 vertexColor;\n"
@@ -33,7 +35,7 @@ static const char *VS =
     "vec3 lin(vec3 c){ return mix(c*0.0773993808, pow(c*0.9478672986 + 0.0521327014, vec3(2.4)), step(0.04045, c)); }\n"
     "void main(){\n"
     "  fragPos = meshMode > 0.5 ? (matModel*vec4(vertexPosition, 1.0)).xyz : vertexPosition;\n"
-    "  fragNormal = vertexNormal; fragColor = vec4(lin(vertexColor.rgb), vertexColor.a);\n"
+    "  fragNormal = meshMode > 1.5 ? mat3(matModel)*vertexNormal : vertexNormal; fragColor = vec4(lin(vertexColor.rgb), vertexColor.a);\n"
     "  gl_Position = mvp*vec4(vertexPosition, 1.0); }\n";
 static const char *FS =
     "#version 330\n"
@@ -42,7 +44,6 @@ static const char *FS =
     "uniform float meshMode; uniform float night; uniform float fogOn; uniform float shadowOn;\n"
     "uniform float cutOn; uniform vec3 cutTo; uniform float roomMode;\n"
     "out vec4 finalColor;\n"
-    "const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
     GLSL_TONE
     "const vec3 FILL = vec3(0.68399, 0.45599, -0.56999);\n"
     "float shadow(vec3 p, vec3 n){\n"
@@ -55,24 +56,26 @@ static const char *FS =
     "void main(){\n"
     /* see-through: only where a fragment actually covers the player on screen. The ray from the eye
        through the fragment is carried on to the player's depth and measured against a capsule the
-       size of the player (cutTo is the feet); what would hide it is thinned out with a dither. */
+       size of the player (cutTo is the feet); whatever looms right in front of the camera (a roof or
+       wall it is pressed against) counts too. Scenery is drawn twice: with cutOn 1 everything but
+       that window, solid; with cutOn 2, after the player, only the window, blended over them. */
+    "  float window = 1.0;\n"
     "  if (cutOn > 0.5) {\n"
+    "    float keep = 1.0;\n"
     "    vec3 mid = cutTo + vec3(0.0, 1.8, 0.0); vec3 ab = mid - viewPos; float len = length(ab); vec3 d = ab/len;\n"
     "    float s = dot(fragPos - viewPos, d);\n"
     "    if (s > 0.0 && s < len - 1.6) {\n"
     "      vec3 q = viewPos + (fragPos - viewPos)*(len/s) - cutTo;\n"
     "      float away = length(vec3(q.x, q.y - clamp(q.y, 0.7, 3.1), q.z));\n"
-    "      float keep = smoothstep(3.0, 5.5, away);\n"
-    /* and whatever looms right in front of the camera (a roof or wall it is pressed against) goes too */
     "      float wide = mix(8.0, 2.0, smoothstep(0.45*len, 0.8*len, s));\n"
-    "      keep = mix(0.14, 1.0, min(keep, smoothstep(wide, wide + 3.0, length(fragPos - viewPos - d*s))));\n"
-    "      ivec2 px = ivec2(gl_FragCoord.xy) & 3;\n"
-    "      if (keep < (BAYER[px.y*4 + px.x] + 0.5)/16.0) discard; } }\n"
+    "      keep = min(smoothstep(3.0, 5.5, away), smoothstep(wide, wide + 3.0, length(fragPos - viewPos - d*s))); }\n"
+    "    if ((keep < 0.999) != (cutOn > 1.5)) discard;\n"
+    "    window = mix(0.10, 1.0, keep); }\n"
     /* a room is seen from outside its walls, like a doll's house: whatever faces away is left out */
     "  if (roomMode > 0.5 && dot(fragNormal, viewPos - fragPos) < 0.0) discard;\n"
     "  vec3 base = fragColor.rgb*lin(colDiffuse.rgb); float alpha = fragColor.a*colDiffuse.a;\n"
     "  vec3 n;\n"
-    "  if (meshMode > 0.5) n = normalize(fragNormal);\n"
+    "  if (meshMode > 0.5 && meshMode < 1.5) n = normalize(fragNormal);\n"
     "  else { n = cross(dFdx(fragPos), dFdy(fragPos)); float l = length(n); n = (l > 1e-12) ? n/l : vec3(0.0, 1.0, 0.0);\n"
     "    if (dot(n, viewPos - fragPos) < 0.0) n = -n; }\n"
     "  float glass = step(0.97, alpha)*step(alpha, 0.99);\n"          /* window panes carry alpha 250 */
@@ -87,7 +90,7 @@ static const char *FS =
     "  vec3 c = base*light + emissive + glass*night*vec3(1.5, 0.867, 0.176);\n"
     "  if (fogOn > 0.5) c = mix(c, mix(vec3(0.479, 0.716, 0.921), vec3(0.0080, 0.0103, 0.0648), night),\n"
     "                           clamp((length(viewPos - fragPos) - 480.0)/1270.0, 0.0, 1.0));\n"
-    "  finalColor = vec4(tone(c), alpha); }\n";
+    "  finalColor = vec4(tone(c), alpha*window); }\n";
 
 static const char *SKY_VS =
     "#version 330\n"
@@ -122,10 +125,11 @@ static const char *SKY_FS =
     "  finalColor = vec4(tone(c), 1.0); }\n";
 
 static Shader lit, sky;
+static Vector3 cutEye, cutFeet;                     /* the line of sight to the player, for the see-through window */
 static int locRoom, locCutOn, locCutTo, locView, locEmissive, locLightVP, locShadowMap, locMesh, locNight, locFog, locShadowOn;
 static int locSkyNight, locSkyRight, locSkyUp;
 static Material mat, skyMat, starMat;
-static Mesh terrain, scenery, grass, water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS], dome;
+static Mesh water, stars, cloud[NUM_CLOUDS], room[NUM_BUILDINGS], dome;
 static bool loaded = false, shadowReady = false;
 static unsigned shadowFbo, shadowTex;
 static float nightT = 0;
@@ -158,6 +162,7 @@ void RenderInit(void) {
 }
 
 void RenderLit(Vector3 viewPos, bool world) {
+    cutEye = viewPos;
     SetShaderValue(lit, locView, &viewPos, SHADER_UNIFORM_VEC3);
     SetF(locNight, world ? nightT : 0);
     SetF(locFog, world ? 1 : 0);
@@ -188,6 +193,107 @@ static Mesh Upload(MeshBuf *b) {
     return m;
 }
 
+/* ---------- the valley in chunks ---------- */
+/* The ground, the scenery and the grass are each cut into square chunks, a mesh apiece, so that only
+   the chunks the camera can see are sent to the graphics card. A triangle goes to the chunk its
+   middle lies in; nothing about the triangles themselves changes. */
+typedef struct { Mesh mesh; Vector3 mid; float r; } Chunk;
+typedef struct { Chunk *c; int n; } Chunked;
+static Chunked terrain, scenery, grass;
+static int chunksDrawn, chunksTotal, trisDrawn;
+
+static Chunked UploadChunks(MeshBuf *b, float size) {
+    Chunked out = { 0 };
+    int tris = b->count / 3;
+    if (tris == 0) return out;
+    float x0 = 1e30f, x1 = -1e30f, z0 = 1e30f, z1 = -1e30f;
+    for (int i = 0; i < b->count; i++) {
+        x0 = fminf(x0, b->v[i * 3]); x1 = fmaxf(x1, b->v[i * 3]);
+        z0 = fminf(z0, b->v[i * 3 + 2]); z1 = fmaxf(z1, b->v[i * 3 + 2]);
+    }
+    int nx = (int)((x1 - x0) / size) + 1, nz = (int)((z1 - z0) / size) + 1;
+    int *cell = malloc(tris * sizeof(int)), *count = calloc(nx * nz, sizeof(int)), *slot = malloc(nx * nz * sizeof(int));
+    for (int t = 0; t < tris; t++) {
+        const float *v = b->v + t * 9;
+        int cx = (int)(((v[0] + v[3] + v[6]) / 3 - x0) / size), cz = (int)(((v[2] + v[5] + v[8]) / 3 - z0) / size);
+        cell[t] = (cz < 0 ? 0 : cz >= nz ? nz - 1 : cz) * nx + (cx < 0 ? 0 : cx >= nx ? nx - 1 : cx);
+        count[cell[t]]++;
+    }
+    for (int k = 0; k < nx * nz; k++) if (count[k]) slot[k] = out.n++;
+    out.c = calloc(out.n, sizeof(Chunk));
+    for (int k = 0; k < nx * nz; k++) {
+        if (!count[k]) continue;
+        Mesh *m = &out.c[slot[k]].mesh;
+        m->triangleCount = count[k];
+        m->vertices = MemAlloc(count[k] * 9 * sizeof(float));
+        m->normals = MemAlloc(count[k] * 9 * sizeof(float));
+        m->colors = MemAlloc(count[k] * 12);
+    }
+    for (int t = 0; t < tris; t++) {                /* vertexCount doubles as the fill mark */
+        Mesh *m = &out.c[slot[cell[t]]].mesh;
+        memcpy(m->vertices + m->vertexCount * 3, b->v + t * 9, 9 * sizeof(float));
+        memcpy(m->normals + m->vertexCount * 3, b->n + t * 9, 9 * sizeof(float));
+        memcpy(m->colors + m->vertexCount * 4, b->c + t * 12, 12);
+        m->vertexCount += 3;
+    }
+    for (int k = 0; k < out.n; k++) {
+        Chunk *c = &out.c[k];
+        Vector3 lo = { 1e30f, 1e30f, 1e30f }, hi = { -1e30f, -1e30f, -1e30f };
+        for (int i = 0; i < c->mesh.vertexCount; i++) {
+            Vector3 p = { c->mesh.vertices[i * 3], c->mesh.vertices[i * 3 + 1], c->mesh.vertices[i * 3 + 2] };
+            lo = Vector3Min(lo, p); hi = Vector3Max(hi, p);
+        }
+        c->mid = Vector3Scale(Vector3Add(lo, hi), 0.5f);
+        c->r = Vector3Distance(lo, hi) * 0.5f;
+        UploadMesh(&c->mesh, false);
+        MemFree(c->mesh.vertices); MemFree(c->mesh.normals); MemFree(c->mesh.colors);     /* the GPU has it now */
+        c->mesh.vertices = c->mesh.normals = NULL; c->mesh.colors = NULL;
+    }
+    free(cell); free(count); free(slot);
+    free(b->v); free(b->n); free(b->c);
+    b->v = b->n = NULL; b->c = NULL; b->count = b->cap = 0;
+    return out;
+}
+
+/* Draws the chunks in view (or all of them). raylib's DrawMesh sets the shader up afresh on every
+   call, which adds up over a hundred chunks; so it draws the first one, and the rest reuse what it
+   left in the shader and only swap the vertex array. */
+static float SegDist(Vector3 p, Vector3 a, Vector3 b) {
+    Vector3 ab = Vector3Subtract(b, a);
+    float t = Vector3DotProduct(Vector3Subtract(p, a), ab) / fmaxf(Vector3DotProduct(ab, ab), 1e-6f);
+    return Vector3Distance(p, Vector3Add(a, Vector3Scale(ab, t < 0 ? 0 : t > 1 ? 1 : t)));
+}
+enum { CHUNKS_SEEN, CHUNKS_ALL, CHUNKS_WINDOW };
+static void DrawChunks(const Chunked *set, int all) {
+    bool first = true;
+    for (int k = 0; k < set->n; k++) {
+        const Chunk *c = &set->c[k];
+        if (all == CHUNKS_WINDOW) {                 /* only what the line of sight passes near */
+            if (SegDist(c->mid, cutEye, cutFeet) > c->r + 12 || !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
+        } else {
+            chunksTotal++;
+            if (!all && !RenderSees(c->mid.x, c->mid.y, c->mid.z, c->r)) continue;
+            chunksDrawn++;
+            trisDrawn += c->mesh.triangleCount;
+        }
+        if (first) {
+            DrawMesh(c->mesh, mat, MatrixIdentity());
+            rlEnableShader(lit.id);
+            first = false;
+        } else {
+            rlEnableVertexArray(c->mesh.vaoId);
+            rlDrawVertexArray(0, c->mesh.vertexCount);
+        }
+    }
+    if (!first) { rlDisableVertexArray(); rlDisableShader(); }
+}
+
+static void UnloadChunks(Chunked *set) {
+    for (int k = 0; k < set->n; k++) UnloadMesh(set->c[k].mesh);
+    free(set->c);
+    set->c = NULL; set->n = 0;
+}
+
 /* nothing that casts a shadow ever moves, so the sun's shadow map is rendered once */
 static void BakeShadows(void) {
     shadowFbo = rlLoadFramebuffer();
@@ -211,8 +317,8 @@ static void BakeShadows(void) {
     rlDisableBackfaceCulling();
     RenderLit(sun.position, false);
     SetF(locMesh, 1);
-    DrawMesh(terrain, mat, MatrixIdentity());
-    DrawMesh(scenery, mat, MatrixIdentity());
+    DrawChunks(&terrain, true);
+    DrawChunks(&scenery, true);
     SetF(locMesh, 0);
     EndMode3D();
     EndTextureMode();
@@ -226,9 +332,10 @@ void RenderLoadScene(void) {
     loaded = true;
     SceneGenerate(NULL);
     TraceLog(LOG_INFO, "RENDER: terrain %d, scenery %d, grass %d triangles", SCENE.terrain.count / 3, SCENE.scenery.count / 3, SCENE.grass.count / 3);
-    terrain = Upload(&SCENE.terrain);
-    scenery = Upload(&SCENE.scenery);
-    grass = Upload(&SCENE.grass);
+    terrain = UploadChunks(&SCENE.terrain, 120);     /* the ground is plain: bigger chunks, fewer of them */
+    scenery = UploadChunks(&SCENE.scenery, 60);      /* one screen of the map */
+    grass = UploadChunks(&SCENE.grass, 60);
+    TraceLog(LOG_INFO, "RENDER: chunks: terrain %d, scenery %d, grass %d", terrain.n, scenery.n, grass.n);
     water = Upload(&SCENE.water);
     stars = Upload(&SCENE.stars);
     for (int i = 0; i < NUM_CLOUDS; i++) cloud[i] = Upload(&SCENE.cloud[i]);
@@ -237,14 +344,95 @@ void RenderLoadScene(void) {
     BakeShadows();
 }
 
+/* ---------- recorded shapes ---------- */
+/* Characters and items are made of raylib's immediate shapes, which are rebuilt on the processor,
+   vertex by vertex, every time they are drawn. One that never changes shape is instead recorded
+   once into a mesh (slot by slot) and from then on drawn in one go wherever the matrix stack puts it:
+       if (RenderBakeBegin(slot)) { ...draw it...; RenderBakeEnd(); }
+       if (!RenderBaked(slot)) { ...draw it... }                                                   */
+#define NUM_BAKED 64
+static Mesh baked[NUM_BAKED];
+static char bakedState[NUM_BAKED];                  /* 0 not tried, 1 recorded, 2 cannot be recorded */
+static rlRenderBatch bakeBatch;
+static bool bakeBatchReady;
+static int bakeSlot = -1;
+
+bool RenderBakeBegin(int slot) {
+    if (slot < 0 || slot >= NUM_BAKED || bakedState[slot] || bakeSlot >= 0) return false;
+    if (!bakeBatchReady) { bakeBatch = rlLoadRenderBatch(1, 16384); bakeBatchReady = true; }
+    rlDrawRenderBatchActive();                      /* what is waiting to be drawn goes first */
+    rlSetRenderBatchActive(&bakeBatch);
+    rlPushMatrix();
+    rlLoadIdentity();                               /* recorded around the origin */
+    bakeSlot = slot;
+    return true;
+}
+
+void RenderBakeEnd(void) {
+    if (bakeSlot < 0) return;
+    rlPopMatrix();
+    const rlVertexBuffer *vb = &bakeBatch.vertexBuffer[bakeBatch.currentBuffer];
+    int total = 0, limit = vb->elementCount * 4;
+    bool ok = true;
+    for (int i = 0; i < bakeBatch.drawCounter; i++) {
+        if (bakeBatch.draws[i].vertexCount > 0 && bakeBatch.draws[i].mode != RL_TRIANGLES) ok = false;
+        total += bakeBatch.draws[i].vertexCount;
+    }
+    if (total == 0 || total % 3 != 0 || total >= limit - 2048) ok = false;      /* nearly full: it may have spilled */
+    if (ok) {
+        Mesh m = { 0 };
+        m.vertexCount = total;
+        m.triangleCount = total / 3;
+        m.vertices = MemAlloc(total * 3 * sizeof(float));
+        m.normals = MemAlloc(total * 3 * sizeof(float));
+        m.colors = MemAlloc(total * 4);
+        int at = 0, from = 0;
+        for (int i = 0; i < bakeBatch.drawCounter; i++) {
+            int n = bakeBatch.draws[i].vertexCount;
+            memcpy(m.vertices + at * 3, vb->vertices + from * 3, n * 3 * sizeof(float));
+            memcpy(m.normals + at * 3, vb->normals + from * 3, n * 3 * sizeof(float));
+            memcpy(m.colors + at * 4, vb->colors + from * 4, n * 4);
+            at += n;
+            from += n + bakeBatch.draws[i].vertexAlignment;
+        }
+        UploadMesh(&m, false);
+        baked[bakeSlot] = m;
+    }
+    bakedState[bakeSlot] = ok ? 1 : 2;
+    /* rlgl can only empty a batch by drawing it, so it is drawn with nothing switched on */
+    rlColorMask(false, false, false, false);
+    rlDisableDepthMask();
+    rlDrawRenderBatch(&bakeBatch);
+    rlEnableDepthMask();
+    rlColorMask(true, true, true, true);
+    rlSetRenderBatchActive(NULL);
+    bakeSlot = -1;
+}
+
+bool RenderBaked(int slot) {
+    if (slot < 0 || slot >= NUM_BAKED || bakedState[slot] != 1 || bakeSlot >= 0) return false;
+    /* raylib's own waiting shapes are not sent first: that would cost a buffer refill per character,
+       and everything here is depth-tested, so the order does not show */
+    SetF(locMesh, 2);
+    DrawMesh(baked[slot], mat, MatrixIdentity());   /* DrawMesh applies the current matrix stack itself */
+    SetF(locMesh, 0);
+    return true;
+}
+
+static void BakeUnload(void) {
+    for (int i = 0; i < NUM_BAKED; i++) { if (bakedState[i] == 1) UnloadMesh(baked[i]); bakedState[i] = 0; }
+    if (bakeBatchReady) { rlUnloadRenderBatch(bakeBatch); bakeBatchReady = false; }
+}
+
 void RenderUnload(void) {
     if (loaded) {
-        UnloadMesh(terrain); UnloadMesh(scenery); UnloadMesh(grass); UnloadMesh(water); UnloadMesh(stars); UnloadMesh(dome);
+        UnloadChunks(&terrain); UnloadChunks(&scenery); UnloadChunks(&grass); UnloadMesh(water); UnloadMesh(stars); UnloadMesh(dome);
         for (int i = 0; i < NUM_CLOUDS; i++) UnloadMesh(cloud[i]);
         for (int i = 0; i < NUM_BUILDINGS; i++) UnloadMesh(room[i]);
         if (shadowReady) { rlUnloadTexture(shadowTex); rlUnloadFramebuffer(shadowFbo); }
         loaded = shadowReady = false;
     }
+    BakeUnload();
     UnloadShader(lit);
     UnloadShader(sky);
 }
@@ -281,23 +469,43 @@ void RenderRoom(int building) {
     SetF(locMesh, 0);
 }
 
+static bool cutOn;
+
+/* the window in the scenery in front of the player, drawn over them with real transparency. It
+   comes after everything solid and does not write depth, so what lies behind stays as drawn. */
+void RenderSeeThrough(void) {
+    if (!loaded || !cutOn) return;
+    rlDrawRenderBatchActive();
+    SetF(locMesh, 1);
+    SetF(locCutOn, 2);
+    rlDisableDepthMask();
+    rlEnableBackfaceCulling();
+    DrawChunks(&scenery, CHUNKS_WINDOW);
+    rlDisableBackfaceCulling();
+    rlEnableDepthMask();
+    SetF(locCutOn, 0);
+    SetF(locMesh, 0);
+}
+
 /* the baked valley and the drifting clouds */
 void RenderWorld(float t) {
     if (!loaded) return;
-    Matrix id = MatrixIdentity();
+    chunksDrawn = chunksTotal = trisDrawn = 0;
     SetF(locMesh, 1);
-    DrawMesh(terrain, mat, id);
-    /* scenery that would hide the player is drawn see-through, just where it covers them */
-    Vector3 feet = { G.player.x, GroundHeight(G.player.x, G.player.z), G.player.z };
-    SetShaderValue(lit, locCutTo, &feet, SHADER_UNIFORM_VEC3);
-    SetF(locCutOn, G.intro < 1 ? 0 : 1);
+    DrawChunks(&terrain, false);
+    /* scenery that would hide the player is left out just where it covers them: that window is put
+       back, see-through, by RenderSeeThrough once the player has been drawn */
+    cutFeet = (Vector3){ G.player.x, GroundHeight(G.player.x, G.player.z), G.player.z };
+    cutOn = G.intro >= 1;
+    SetShaderValue(lit, locCutTo, &cutFeet, SHADER_UNIFORM_VEC3);
+    SetF(locCutOn, cutOn ? 1 : 0);
     /* only outer faces are drawn, so a camera that ends up inside a house looks straight out of it,
-       and the see-through window only ever has one wall to open */
+       and the window only ever has one wall of it to show */
     rlEnableBackfaceCulling();
-    DrawMesh(scenery, mat, id);
+    DrawChunks(&scenery, false);
     rlDisableBackfaceCulling();
     SetF(locCutOn, 0);
-    DrawMesh(grass, mat, id);
+    DrawChunks(&grass, false);
     SetF(locFog, 0);
     SetF(locShadowOn, 0);
     SetEmissive(0.479f * 0.32f * (1 - nightT), 0.578f * 0.32f * (1 - nightT), 0.807f * 0.32f * (1 - nightT));
@@ -361,7 +569,8 @@ void RenderProps(float t) {
 void RenderTranslucent(float t) {
     if (!loaded) return;
     BeginShaderMode(lit);
-    for (int s = 0; s < 3; s++)
+    for (int s = 0; s < 3; s++) {
+        if (!RenderSees(SCENE.smoke[s].x + 2, SCENE.smoke[s].y + 6, SCENE.smoke[s].z + 1, 9)) continue;
         for (int k = 0; k < 9; k++) {
             float ph = k / 9.0f + s * 0.13f, l = fmodf(t * 0.16f + ph, 1.0f), r = 0.5f + l * 2.2f;
             float a = 0.55f * (1 - l) * fminf(1, l * 6);
@@ -371,6 +580,7 @@ void RenderTranslucent(float t) {
             DrawSphereEx((Vector3){ 0, 0, 0 }, 1.0f, 7, 12, (Color){ 0xf2, 0xf2, 0xf4, (unsigned char)(a * 255) });
             rlPopMatrix();
         }
+    }
     EndShaderMode();
     float glow = 0.35f + 0.12f * sinf(t * 2.0f);
     SetF(locMesh, 1);
@@ -379,3 +589,28 @@ void RenderTranslucent(float t) {
     SetEmissive(0, 0, 0);
     SetF(locMesh, 0);
 }
+
+/* ---------- what the camera can see ---------- */
+/* A cone around the view, wide enough to hold the whole picture: cheap, and never says no to
+   something that is on screen. Used to skip drawing people and smoke that are out of sight. */
+static Vector3 viewPos, viewDir;
+static float viewTan = -1;                          /* < 0: no view set, everything counts as seen */
+
+void RenderSetView(Camera3D cam) {
+    float tv = tanf(cam.fovy * DEG2RAD / 2), th = tv * GetScreenWidth() / (float)GetScreenHeight();
+    viewPos = cam.position;
+    viewDir = Vector3Normalize(Vector3Subtract(cam.target, cam.position));
+    viewTan = sqrtf(tv * tv + th * th);
+}
+
+bool RenderSees(float x, float y, float z, float r) {
+    if (viewTan < 0) return true;
+    Vector3 d = { x - viewPos.x, y - viewPos.y, z - viewPos.z };
+    float along = Vector3DotProduct(d, viewDir);
+    if (along < -r) return false;                   /* behind the camera */
+    float side = sqrtf(fmaxf(0, Vector3DotProduct(d, d) - along * along));
+    return side <= fmaxf(along, 0) * viewTan + r * sqrtf(1 + viewTan * viewTan);
+}
+
+/* how much of the valley the last frame drew (for --bench) */
+void RenderStats(int *chunks, int *of, int *tris) { *chunks = chunksDrawn; *of = chunksTotal; *tris = trisDrawn; }

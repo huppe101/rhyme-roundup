@@ -7,7 +7,8 @@
 #define NUM_QUESTS    18
 #define NUM_BUILDINGS 10                            /* buildings you can walk into */
 #define NUM_OUT_SPOTS 27                            /* hiding places outdoors */
-#define NUM_SPOTS     (NUM_OUT_SPOTS + NUM_BUILDINGS)   /* plus one inside every building */
+#define NUM_SPOTS     (NUM_OUT_SPOTS + NUM_BUILDINGS + 1)   /* plus one inside every building, and one on the castle roof */
+#define WHERE_ROOF    NUM_BUILDINGS                 /* an item's "where" when it lies on the castle roof */
 
 /* The valley is a 7 x 5 grid of 60-unit "screens" (A-G west to east, 1-5 north to south),
    centred on the origin. People are about 3.4 units tall. */
@@ -47,7 +48,7 @@ typedef struct {
     float bubbleTimer;
 } Npc;
 
-typedef struct { float x, z; ItemState state; int where; } Item;   /* where: -1 outdoors, else the building it lies in */
+typedef struct { float x, z; ItemState state; int where; } Item;   /* where: -1 outdoors, WHERE_ROOF, else the building it lies in */
 typedef struct { float x, z, facing, tx, tz, wait, phase, cool; } Goose;
 typedef struct { TargetType type; int index; } Target;
 
@@ -67,6 +68,7 @@ typedef struct {
     bool won;
     float time;
     int inside;                         /* building the player is in, or -1 outdoors; indoors x, z are room coordinates */
+    bool roof;                          /* outdoors, but up on the castle roof */
     float doorOpen[NUM_BUILDINGS];      /* 0 shut .. 1 wide open */
     Goose goose;                        /* wanders the southern meadow */
     float intro;                        /* the opening flight: 0 at take-off .. 1 once it is over */
@@ -109,6 +111,22 @@ extern const float SPOTS[NUM_OUT_SPOTS][2];
 #define BIGTREE_X  (-126.0)
 #define BIGTREE_Z  (-64.0)
 #define WATER_Y    (-0.9)
+
+/* The castle hall has a staircase along each side wall, up to a door on a landing; the door leads
+   out of a hatch on the roof of the keep, which is a real place above the valley. */
+#define STAIR_X      16.5f          /* hall: the stairs lie between this and the side wall (both sides) */
+#define STAIR_FOOT_Z 11.0f
+#define STAIR_TOP_Z  (-11.0f)       /* north of here is the landing */
+#define STAIR_H      8.8f
+#define ROOF_H       20.0f          /* roof above the castle's ground */
+#define ROOF_HW      13.0f          /* the roof reaches this far either side of the castle's middle ... */
+#define ROOF_Z0      (-13.0f)       /* ... and from here to ROOF_Z1 in z, measured from CASTLE_Z */
+#define ROOF_Z1      1.0f
+#define ROOF_WALL    0.8f           /* thickness of the parapet */
+#define HATCH_X      8.0f           /* the two hatches, left and right */
+#define HATCH_Z      (-7.0f)
+#define ROOF_SPOT_X  0.0f           /* the place for an object up there */
+#define ROOF_SPOT_Z  (-2.0f)
 
 typedef struct { double x, z; } P2;
 typedef struct { double w; int n; P2 p[44]; } WPath;           /* w: half width */
@@ -165,6 +183,9 @@ void   SolidBox(double x, double z, double hw, double hd, double rot, double r);
 void   SolidLine(double x1, double z1, double x2, double z2, double r);
 void   TreeAdd(double x, double z, double size);
 float  GroundHeight(float x, float z);
+float  WorldRoomFloor(int building, float x, float z);         /* height of a room's floor: flat, but for the castle stairs */
+float  WorldRoofY(void);                                       /* height of the castle roof */
+bool   WorldOverRoof(float x, float z);                        /* is this point above the castle roof? */
 
 /* ---------- game.c: rules ---------- */
 void   GameInit(unsigned seed);
@@ -173,6 +194,8 @@ void   GameInit(unsigned seed);
 void   GameIntroPose(float u, Vector3 *pos, float *heading);  /* where the goose is at point u (0..1) of the opening flight */
 void   GameEndIntro(void);
 void   GameItemPlace(int i, float *x, float *z);              /* where an item is on the map (the door, if it is indoors) */
+int    GamePlace(void);                                       /* where the player is, as an item's "where" */
+float  GameItemY(int i);                                      /* height of the floor an item lies on */
 float  GameRoomSouth(const Building *b);                      /* z of a room's south wall, where its door is */
 void   GameMovePlayer(float dx, float dz);
 Target GameFindTarget(void);
@@ -184,6 +207,7 @@ bool   GameBlocked(float x, float z, float radius);
 /* ---------- draw.c: characters and items ---------- */
 void DrawItemModel(int id);
 void DrawActors(float t);
+void DrawPlayer(void);                                         /* just the player and what they carry */
 
 /* ---------- scene.c: builds the valley's geometry in memory (no drawing, so it also runs headless) ---------- */
 typedef struct { float *v, *n; unsigned char *c; int count, cap; } MeshBuf;
@@ -207,6 +231,13 @@ void  RenderSky(Camera3D cam, float dt);                      /* dt < 0 jumps st
 void  RenderRoom(int building);                               /* the inside of a building, and nothing else */
 void  RenderWorld(float t);                                   /* baked meshes and clouds */
 void  RenderProps(float t);                                   /* moving parts; call between RenderBeginLit / RenderEndLit */
+bool  RenderBakeBegin(int slot);                              /* true: draw the shape now, to be recorded as a mesh */
+void  RenderBakeEnd(void);
+bool  RenderBaked(int slot);                                  /* draws a recorded shape; false if there is none */
+void  RenderStats(int *chunks, int *of, int *tris);            /* how much of the valley the last frame drew */
+void  RenderSetView(Camera3D cam);                            /* the camera this frame is drawn from */
+bool  RenderSees(float x, float y, float z, float r);         /* could a ball of radius r there be on screen? */
+void  RenderSeeThrough(void);                                 /* scenery in front of the player, transparent; after the actors */
 void  RenderTranslucent(float t);                             /* smoke and the river, after everything solid */
 
 #endif

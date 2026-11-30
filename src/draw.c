@@ -352,11 +352,35 @@ static void DrawIntro(float t) {
     rlPopMatrix();
 }
 
+/* Shapes that never change are recorded once and then drawn as a mesh (render.c): slots 0-17 are
+   the characters, 18-35 the items, 36 and 37 the player standing still with and without a load. */
+static void DrawNpcBody(const Npc *n) {
+    if (n->kind == KIND_PAIR) {
+        rlPushMatrix(); rlTranslatef(-0.6f, 0, 0);
+        DrawPerson(n->body, RGB(90, 60, 40), HAT_CAP, false, n->scale, 0, false);
+        rlPopMatrix();
+        rlPushMatrix(); rlTranslatef(0.6f, 0, 0);
+        DrawPerson(n->accent, RGB(230, 190, 90), HAT_NONE, true, n->scale, 0, false);
+        rlPopMatrix();
+    } else {
+        DrawPerson(n->body, n->accent, n->hat, n->dress, n->scale, 0, false);
+    }
+}
+static void DrawItemCached(int id) {
+    if (RenderBakeBegin(NUM_QUESTS + id)) { DrawItemModel(id); RenderBakeEnd(); }
+    if (!RenderBaked(NUM_QUESTS + id)) DrawItemModel(id);
+}
+static void DrawPlayerBody(bool holding, float walk) {
+    DrawPerson(RGB(250, 250, 250), RGB(200, 45, 45), HAT_CAP, false, 0.95f, walk, holding);
+    Box(0, 0.86f, -0.2f, 0.4f, 0.45f, 0.16f, RGB(60, 120, 90));       /* backpack */
+}
+
 void DrawActors(float t) {
     /* everyone lives outdoors; in a room there is only the player and whatever lies there */
     for (int i = 0; i < NUM_QUESTS && G.inside < 0; i++) {
         const Npc *n = &G.npcs[i];
         float y = GroundHeight(n->x, n->z) + n->yOff;
+        if (!RenderSees(n->x, y + 3, n->z, 8)) continue;     /* out of sight: nothing to draw */
         if (n->yOff == 0) GroundShadow(n->x, n->z, (n->kind == KIND_PAIR ? 1.9f : 1.1f) * n->scale);
         float bob = n->done ? fabsf(sinf(t * 4.0f + i)) * 0.12f : 0.0f;
         rlPushMatrix();
@@ -368,21 +392,15 @@ void DrawActors(float t) {
         } else {
             rlRotatef(FaceAngle(n->x, n->z), 0, 1, 0);
             if (n->kind == KIND_CAT) DrawCat(n, t);
-            else if (n->kind == KIND_PAIR) {
-                rlPushMatrix(); rlTranslatef(-0.6f, 0, 0);
-                DrawPerson(n->body, RGB(90, 60, 40), HAT_CAP, false, n->scale, 0, false);
-                rlPopMatrix();
-                rlPushMatrix(); rlTranslatef(0.6f, 0, 0);
-                DrawPerson(n->accent, RGB(230, 190, 90), HAT_NONE, true, n->scale, 0, false);
-                rlPopMatrix();
-            } else {
-                DrawPerson(n->body, n->accent, n->hat, n->dress, n->scale, 0, false);
+            else {
+                if (RenderBakeBegin(i)) { DrawNpcBody(n); RenderBakeEnd(); }
+                if (!RenderBaked(i)) DrawNpcBody(n);
             }
         }
         if (n->done) {                                       /* returned item rests beside them */
             rlPushMatrix();
             rlTranslatef(n->kind == KIND_EGG ? 1.4f : 1.2f, n->kind == KIND_EGG ? 0.0f : -bob, 0.3f);
-            DrawItemModel(i);
+            DrawItemCached(i);
             rlPopMatrix();
         }
         rlPopMatrix();
@@ -390,34 +408,44 @@ void DrawActors(float t) {
 
     /* lost items on the ground: slow spin and bob over a marker ring */
     for (int i = 0; i < NUM_QUESTS; i++) {
-        if (G.items[i].state != ITEM_GROUND || G.items[i].where != G.inside) continue;
-        float gy = GroundHeight(G.items[i].x, G.items[i].z);
+        /* outdoors, what lies on the castle roof is part of the view too */
+        if (G.items[i].state != ITEM_GROUND || (G.items[i].where != G.inside && !(G.inside < 0 && G.items[i].where == WHERE_ROOF))) continue;
+        float gy = GameItemY(i);
+        if (!RenderSees(G.items[i].x, gy + 2, G.items[i].z, 6)) continue;
         Cyl(G.items[i].x, gy + 0.1f, G.items[i].z, 1.5f, 1.5f, 0.08f, RGB(255, 235, 130));
         rlPushMatrix();
         rlTranslatef(G.items[i].x, gy + 0.7f + sinf(t * 2.2f + i) * 0.24f, G.items[i].z);
         rlRotatef(t * 50.0f + i * 40.0f, 0, 1, 0);
         rlScalef(1.25f * ACTOR_SCALE, 1.25f * ACTOR_SCALE, 1.25f * ACTOR_SCALE);
-        DrawItemModel(i);
+        DrawItemCached(i);
         rlPopMatrix();
     }
 
     if (G.intro < 1) { DrawIntro(t); return; }
     if (G.inside < 0) DrawGoose(&G.goose);
 
-    /* the player: an original kid in a red cap */
+    GroundShadow(G.player.x, G.player.z, 1.05f);
+    DrawPlayer();
+}
+
+/* the player: an original kid in a red cap */
+void DrawPlayer(void) {
     const Player *p = &G.player;
-    GroundShadow(p->x, p->z, 1.05f);
     rlPushMatrix();
     rlTranslatef(p->x, GroundHeight(p->x, p->z), p->z);
     rlRotatef(p->facing * RAD2DEG, 0, 1, 0);
     rlScalef(ACTOR_SCALE, ACTOR_SCALE, ACTOR_SCALE);
-    DrawPerson(RGB(250, 250, 250), RGB(200, 45, 45), HAT_CAP, false, 0.95f, p->moving ? p->walkPhase : 0, p->held >= 0);
-    Box(0, 0.86f, -0.2f, 0.4f, 0.45f, 0.16f, RGB(60, 120, 90));       /* backpack */
+    if (p->moving) DrawPlayerBody(p->held >= 0, p->walkPhase);        /* the legs and arms swing: built afresh */
+    else {
+        int slot = 2 * NUM_QUESTS + (p->held >= 0);
+        if (RenderBakeBegin(slot)) { DrawPlayerBody(p->held >= 0, 0); RenderBakeEnd(); }
+        if (!RenderBaked(slot)) DrawPlayerBody(p->held >= 0, 0);
+    }
     if (p->held >= 0) {
         rlPushMatrix();
         rlTranslatef(0, 0.9f, 0.62f);
         rlScalef(0.8f, 0.8f, 0.8f);
-        DrawItemModel(p->held);
+        DrawItemCached(p->held);
         rlPopMatrix();
     }
     rlPopMatrix();

@@ -102,8 +102,23 @@ double WorldH(double x, double z) {
     return h;
 }
 
-/* what actors stand on: a room's floor indoors, the valley outdoors */
-float GroundHeight(float x, float z) { return G.inside >= 0 ? 0.0f : (float)WorldH(x, z); }
+/* a room's floor is flat, except for the two staircases in the castle hall */
+float WorldRoomFloor(int b, float x, float z) {
+    if (b != B_CASTLE || fabsf(x) < STAIR_X || z >= STAIR_FOOT_Z) return 0;
+    if (z <= STAIR_TOP_Z) return STAIR_H;
+    return STAIR_H * (STAIR_FOOT_Z - z) / (STAIR_FOOT_Z - STAIR_TOP_Z);
+}
+float WorldRoofY(void) { return (float)WorldH(CASTLE_X, CASTLE_Z) + ROOF_H; }
+bool WorldOverRoof(float x, float z) {
+    return fabsf(x - (float)CASTLE_X) <= ROOF_HW && z - (float)CASTLE_Z >= ROOF_Z0 && z - (float)CASTLE_Z <= ROOF_Z1;
+}
+
+/* what actors stand on: a room's floor indoors, the valley outdoors, or the castle roof when up there */
+float GroundHeight(float x, float z) {
+    if (G.inside >= 0) return WorldRoomFloor(G.inside, x, z);
+    if (G.roof && WorldOverRoof(x, z)) return WorldRoofY();
+    return (float)WorldH(x, z);
+}
 
 static double SegDist(double px, double pz, P2 a, P2 b) {
     double dx = b.x - a.x, dz = b.z - a.z, l = dx * dx + dz * dz;

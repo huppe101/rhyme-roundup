@@ -29,18 +29,34 @@ assets/icon.png: | rhyme
 	mkdir -p assets
 	./rhyme --icon $@
 
-# macOS app bundles: `make build macos:silicon` and `make build macos:intel`, each in its own
-# folder under dist/ and built for the oldest macOS that kind of Mac runs (packaging/make_app.sh).
-# raylib is linked statically; only system frameworks stay dynamic.
+# Release builds, each in its own folder under dist/. `make build` builds all of them;
+# `make build macos:silicon`, `make build macos:intel`, `make build windows` or
+# `make build linux` builds just that one.
+ifeq ($(filter macos:% windows linux,$(MAKECMDGOALS)),)
+build: macos-silicon macos-intel windows linux
+else
 build:
-ifeq ($(filter macos:%,$(MAKECMDGOALS)),)
-	@echo "usage: make build macos:silicon | make build macos:intel"; exit 2
+	@:
 endif
 
-macos\:silicon macos\:intel: rhyme assets/icon.png
-	./packaging/make_app.sh $(subst macos:,,$@)
+# macOS app bundles, built for the oldest macOS that kind of Mac runs (packaging/make_app.sh).
+# raylib is linked statically; only system frameworks stay dynamic.
+macos-silicon macos-intel: rhyme assets/icon.png
+	./packaging/make_app.sh $(subst macos-,,$@)
+
+# the names as typed (make 3.81 only copes with a colon in a target when it is spelt out like this)
+macos\:silicon: macos-silicon
+macos\:intel: macos-intel
+
+# 64-bit Windows program, cross-compiled with mingw-w64 (packaging/make_windows.sh)
+windows: rhyme assets/icon.png
+	./packaging/make_windows.sh
+
+# 64-bit Linux program, compiled in a container (packaging/make_linux.sh; Docker must be running)
+linux: rhyme assets/icon.png
+	./packaging/make_linux.sh
 
 clean:
 	rm -rf rhyme dist
 
-.PHONY: run test build macos\:silicon macos\:intel clean
+.PHONY: run test build macos-silicon macos-intel macos\:silicon macos\:intel windows linux clean

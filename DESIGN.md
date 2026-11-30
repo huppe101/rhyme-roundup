@@ -63,8 +63,8 @@ Nursery Valley: one continuous 420 x 300 unit map, a 7 x 5 grid of 60-unit scree
 The ground (`WorldH`) rolls gently and is levelled under each building. Footpaths are laid
 out as straight runs between corners but drawn wandering, with ragged edges, gravel, flat
 stones and grass creeping in (`WorldPathLook`). Plants are
-scattered by a fixed-seed generator, so the valley is identical every time. 37 fixed
-hiding spots (27 outdoors, one inside each of the 10 buildings); each new game shuffles
+scattered by a fixed-seed generator, so the valley is identical every time. 38 fixed
+hiding spots (27 outdoors, one inside each of the 10 buildings, one on the castle roof); each new game shuffles
 the 18 items over them, never closer than 40 units to the owner.
 
 Buildings (castle, yellow cottage, shed, pumpkin house, schoolhouse, crooked house, shoe
@@ -72,6 +72,12 @@ house, teal cottage, timbered house, thatched cottage) each have a room in a spa
 own. Their doors swing open as the player approaches; walking into the doorway moves the
 player into the room, where only the room is drawn, seen like a doll's house (walls that
 face away from the camera are left out). Walking back to the room's door leads out.
+
+The castle hall has a staircase along each side wall. Each climbs to a landing with a door
+that comes out of a hatch on the roof of the keep, which is a real place above the valley
+(`G.roof`): a parapet keeps the player from falling, the three towers stand in the way,
+and there is a place for an object looking out over the gate. Stepping onto a hatch leads
+back down to the landing of that side.
 
 The game opens with a 17-second flight: the player rides a large goose in from beyond
 the western edge, east across the valley and down to the starting place at the middle of
@@ -90,7 +96,10 @@ reached through the gates.
   terrain, buildings, fences, plants, clouds, stars. No GPU calls, so the game logic and
   the scenery can both run headless (`./rhyme --selftest`, `./rhyme --dump dir`).
 - `src/render.c` — shaders, sky, the one-off sun shadow map, and per-frame drawing,
-  including the few moving parts (flags, swing, clouds, smoke, river).
+  including the few moving parts (flags, swing, clouds, smoke, river). The ground,
+  scenery and grass are cut into square chunks and only those in view are drawn;
+  characters and items out of view are skipped, and the ones that never change shape
+  are recorded once into a mesh instead of being rebuilt every frame.
 - `src/draw.c` — items and characters, drawn in immediate mode.
 - `src/main.c` — window, camera, input, HUD, picture bubbles, map.
 
