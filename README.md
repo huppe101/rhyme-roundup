@@ -26,8 +26,8 @@ all over the land. Walk around, find them, and bring each one back to its owner.
 | C (C99) | all game code, about 3,300 lines in `src/` |
 | [raylib 5.5](https://www.raylib.com) | window, input, 2D/3D drawing, sound; linked statically |
 | OpenGL 3.3 / GLSL 330 | a lit shader (sun, sky light, baked sun shadows, haze, filmic tone mapping) and a sky shader |
-| make + clang | build (`make`, `make test`, `make app`) |
-| sips, iconutil, codesign | macOS app bundle and icon (`make app`) |
+| make + clang | build (`make`, `make test`, `make build macos:silicon`) |
+| sips, iconutil, codesign | macOS app bundle and icon (`make build ...`) |
 
 There are no model, texture or sound files (the goose's honk is synthesised). Every building, character and item
 is assembled in code from basic shapes. The world is Nursery Valley: a 7 x 5
@@ -49,13 +49,17 @@ characters and name are original to this project.
 
 ## macOS app
 
-    make app    # builds "dist/Rhyme Roundup.app"
+    make build macos:silicon   # Apple Silicon: "dist/macos-silicon/Rhyme Roundup.app"
+    make build macos:intel     # Intel:         "dist/macos-intel/Rhyme Roundup.app"
 
 raylib is linked statically into the binary, so the app has no third-party
 dynamic libraries; only Apple's own system frameworks are loaded at run time
 (macOS does not allow those to be linked statically). The script checks this
-with `otool -L` and fails if anything else shows up. The bundle is ad-hoc signed
-and built for the architecture of the Mac that builds it.
+with `otool -L` and fails if anything else shows up. The bundle is ad-hoc signed.
+
+Each app is built for one kind of Mac and aimed at the oldest macOS it can run
+on: Apple Silicon from macOS 11.0, Intel from macOS 10.13 (plain `make` only
+targets the macOS it is built on). Both can be built on either kind of Mac.
 
 All models, item pictures and the shader are generated in code and compiled
 into the binary, so the only asset file is the app icon (`assets/icon.png`,

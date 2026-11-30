@@ -12,6 +12,7 @@
     <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.adventure-games</string>
+    <key>LSMinimumSystemVersion</key><string>@MINOS@</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>

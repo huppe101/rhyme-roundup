@@ -29,11 +29,18 @@ assets/icon.png: | rhyme
 	mkdir -p assets
 	./rhyme --icon $@
 
-# macOS app bundle in dist/. raylib is linked statically; only system frameworks stay dynamic.
-app: rhyme assets/icon.png
-	./packaging/make_app.sh
+# macOS app bundles: `make build macos:silicon` and `make build macos:intel`, each in its own
+# folder under dist/ and built for the oldest macOS that kind of Mac runs (packaging/make_app.sh).
+# raylib is linked statically; only system frameworks stay dynamic.
+build:
+ifeq ($(filter macos:%,$(MAKECMDGOALS)),)
+	@echo "usage: make build macos:silicon | make build macos:intel"; exit 2
+endif
+
+macos\:silicon macos\:intel: rhyme assets/icon.png
+	./packaging/make_app.sh $(subst macos:,,$@)
 
 clean:
 	rm -rf rhyme dist
 
-.PHONY: run test app clean
+.PHONY: run test build macos\:silicon macos\:intel clean
